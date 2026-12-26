@@ -1,0 +1,11 @@
+{
+  "title": "Guide",
+  "pages": [
+    "variables",
+    "functions",
+    "registers",
+    "syscalls",
+    "structs",
+    "pointers"
+  ]
+}

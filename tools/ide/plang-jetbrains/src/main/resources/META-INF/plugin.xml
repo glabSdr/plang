@@ -1,0 +1,50 @@
+<idea-plugin>
+    <id>com.plang.ide</id>
+    <name>Plang Language Support</name>
+    <version>1.0.0</version>
+    <vendor>plang</vendor>
+
+    <description><![CDATA[
+        Syntax highlighting for the Plang assembly language (.p files).
+        <br><br>
+        Plang is a Rust-like syntax that transpiles to fasmg (flat assembler g) x86-64 assembly.
+        <br><br>
+        Features:
+        <ul>
+            <li>Syntax highlighting for keywords, types, registers, syscalls, strings, numbers, comments</li>
+            <li>File type association for .p files</li>
+            <li>Customizable color scheme</li>
+        </ul>
+    ]]></description>
+
+    <depends>com.intellij.modules.platform</depends>
+    <depends>com.intellij.modules.lang</depends>
+
+    <extensions defaultExtensionNs="com.intellij">
+        <fileType
+                name="Plang"
+                implementationClass="com.plang.ide.PlangFileType"
+                fieldName="INSTANCE"
+                language="Plang"
+                extensions="p"/>
+
+        <lang.parserDefinition
+                language="Plang"
+                implementationClass="com.plang.ide.PlangParserDefinition"/>
+
+        <lang.syntaxHighlighterFactory
+                language="Plang"
+                implementationClass="com.plang.ide.PlangSyntaxHighlighterFactory"/>
+
+        <colorSettingsPage
+                implementation="com.plang.ide.PlangColorSettingsPage"/>
+
+        <lang.commenter
+                language="Plang"
+                implementationClass="com.plang.ide.PlangCommenter"/>
+
+        <lang.braceMatcher
+                language="Plang"
+                implementationClass="com.plang.ide.PlangBraceMatcher"/>
+    </extensions>
+</idea-plugin>

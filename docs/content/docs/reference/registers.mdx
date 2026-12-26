@@ -1,0 +1,61 @@
+---
+title: Register Map
+description: Complete Plang to x86-64 register mapping
+---
+
+# Register Map
+
+Complete mapping from Plang register names to x86-64 hardware registers.
+
+## General Purpose Registers
+
+| Plang | x86-64 | Typical Use |
+|-------|--------|-------------|
+| `r0` | `rdi` | 1st function/syscall argument |
+| `r1` | `rsi` | 2nd function/syscall argument |
+| `ret0` | `rax` | Return value, syscall number |
+| `ret1` | `rdx` | 2nd return value, 3rd argument |
+
+## Local Variable Registers
+
+| Plang | x86-64 | Allocation Order |
+|-------|--------|------------------|
+| `l1` | `r8` | 1st local |
+| `l2` | `r9` | 2nd local |
+| `l3` | `r10` | 3rd local |
+| `l0` | `r11` | 4th local |
+
+## Syscall Argument Registers
+
+Arguments to `os.*` syscalls are placed in registers in this order:
+
+| Position | Plang | x86-64 |
+|----------|-------|--------|
+| Syscall # | `ret0` | `rax` |
+| 1st arg | `r0` | `rdi` |
+| 2nd arg | `r1` | `rsi` |
+| 3rd arg | `ret1` | `rdx` |
+| 4th arg | `l3` | `r10` |
+| 5th arg | `l1` | `r8` |
+| 6th arg | `l2` | `r9` |
+
+## Function Argument Registers
+
+Arguments to `fn` calls follow the same order as syscalls:
+
+| Position | Plang | x86-64 |
+|----------|-------|--------|
+| 1st arg | `r0` | `rdi` |
+| 2nd arg | `r1` | `rsi` |
+| 3rd arg | `ret1` | `rdx` |
+| 4th arg | `l3` | `r10` |
+| 5th arg | `l1` | `r8` |
+| 6th arg | `l2` | `r9` |
+
+## Replacement Rules
+
+- Registers are matched **whole-word only** (word boundaries required)
+- Longer names are matched first (`ret0` before `r0`)
+- Matching is case-sensitive
+- Text inside string literals is not affected
+- Text inside comments is not affected

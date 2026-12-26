@@ -1,0 +1,123 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Hello World — Plang</title>
+<meta name="description" content="Your first Plang program">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<nav class="sidebar">
+<a href="index.html" class="logo"><span class="dot"></span>plang</a>
+<div class="nav-sep">Getting Started</div>
+<a href="installation.html">Installation</a>
+<a href="hello-world.html" class="active">Hello World</a>
+<div class="nav-sep">Guide</div>
+<a href="guide-variables.html">Variables</a>
+<a href="guide-functions.html">Functions</a>
+<a href="guide-registers.html">Registers</a>
+<a href="guide-syscalls.html">System Calls</a>
+<a href="guide-structs.html">Structs</a>
+<a href="guide-pointers.html">Pointers</a>
+<div class="nav-sep">Reference</div>
+<a href="reference-registers.html">Register Map</a>
+<a href="reference-types.html">Type System</a>
+<a href="reference-syscalls.html">Syscall Reference</a>
+</nav>
+
+<main>
+<article>
+<h1>Hello World</h1>
+<p>Let's write a classic "Hello, World!" program in Plang.</p>
+<h2>The Code</h2>
+<p>Create a file called <code>hello.p</code>:</p>
+<pre><code class="language-rust"><span class="kw">use</span> 'format.inc'
+
+<span class="kw">fn</span> main () {
+    <span class="kw">let</span> msg: str = <span class="str">&quot;Hello, World!&quot;</span>
+    <span class="kw">let</span> msg_len: <span class="typ">u64</span> = msg.<span class="fn-name">len</span>()
+
+    <span class="fn-name">print</span>(<span class="num">1</span>, <span class="op">&amp;</span>msg, msg_len)
+    <span class="mac">os.exit</span>(<span class="num">0</span>)
+}
+
+<span class="kw">fn</span> print (fd: <span class="typ">i64</span>, buf: <span class="op">&amp;</span>str, len: <span class="typ">i64</span>) {
+    <span class="mac">os.write</span>(fd, buf, len)
+    <span class="kw">return</span>
+}
+</code></pre>
+<h2>What's Happening?</h2>
+<p>Let's break this down line by line.</p>
+<h3><code>use 'format.inc'</code></h3>
+<p>Includes the fasmg format definitions. This is equivalent to <code>include 'format.inc'</code> in raw assembly.</p>
+<h3><code>fn main () { ... }</code></h3>
+<p>Declares the entry point. The transpiler generates <code>entry _start</code> and the <code>_start:</code> label automatically, just like Rust's <code>fn main()</code>.</p>
+<h3><code>let msg: str = "Hello, World!"</code></h3>
+<p>Declares a string variable. This emits <code>msg db 'Hello, World!', 13, 10</code> in the data segment. All strings automatically get a CR+LF (<code>13, 10</code>) appended.</p>
+<p>Since the declaration is inside a function, the buffer is allocated globally (data segment) and a pointer to it is stored in a local register.</p>
+<h3><code>let msg_len: u64 = msg.len()</code></h3>
+<p>Computes the string length at <strong>compile time</strong>. This emits <code>msg_len = $ - msg</code> in the data segment — a fasmg constant, not a runtime calculation.</p>
+<h3><code>print(1, &amp;msg, msg_len)</code></h3>
+<p>Calls the <code>print</code> function with three arguments:</p>
+<ul>
+<li><code>1</code> — file descriptor (stdout)</li>
+<li><code>&amp;msg</code> — pointer to the string buffer</li>
+<li><code>msg_len</code> — the compile-time length constant</li>
+</ul>
+<h3><code>os.exit(0)</code></h3>
+<p>A system call. Translates to <code>mov rax, 60</code> / <code>mov rdi, 0</code> / <code>syscall</code>.</p>
+<h3>The <code>print</code> function</h3>
+<pre><code class="language-rust"><span class="kw">fn</span> print (fd: <span class="typ">i64</span>, buf: <span class="op">&amp;</span>str, len: <span class="typ">i64</span>) {
+    <span class="mac">os.write</span>(fd, buf, len)
+    <span class="kw">return</span>
+}
+</code></pre>
+<p>Takes three arguments that map to registers following x86-64 calling convention:</p>
+<ul>
+<li><code>fd</code> → <code>r0</code> → <code>rdi</code></li>
+<li><code>buf</code> → <code>r1</code> → <code>rsi</code></li>
+<li><code>len</code> → <code>ret1</code> → <code>rdx</code></li>
+</ul>
+<p><code>os.write(fd, buf, len)</code> becomes a <code>write</code> syscall (number 1).</p>
+<h2>Generated Assembly</h2>
+<p>The transpiler produces:</p>
+<pre><code class="language-asm">include 'format.inc'
+
+format <span class="typ">ELF64</span> executable <span class="num">3</span>
+
+segment readable writeable
+
+msg db '<span class="typ">Hello</span>, <span class="typ">World</span>!', <span class="num">13</span>, <span class="num">10</span>
+msg_len = $ - msg
+
+segment readable executable
+<span class="kw">entry</span> _start
+_start:
+    mov <span class="reg">r8</span>, msg
+    mov <span class="reg">rdi</span>, <span class="num">1</span>
+    mov <span class="reg">rsi</span>, <span class="reg">r8</span>
+    mov <span class="reg">rdx</span>, msg_len
+    call print
+    mov <span class="reg">rax</span>, <span class="num">60</span>
+    mov <span class="reg">rdi</span>, <span class="num">0</span>
+    syscall
+print:
+    mov <span class="reg">rax</span>, <span class="num">1</span>
+    syscall
+    ret
+</code></pre>
+<h2>Build and Run</h2>
+<pre><code class="language-bash">./reg_rename hello.p    # transpile
+fasmg hello.asm hello   # assemble
+chmod +x hello
+./hello                 # Hello, World!
+</code></pre>
+
+</article>
+<div class="page-nav">
+<a href="installation.html" class="prev">← Installation</a><a href="guide-variables.html" class="next">Variables →</a>
+</div>
+</main>
+</body>
+</html>

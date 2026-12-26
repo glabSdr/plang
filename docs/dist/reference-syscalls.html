@@ -1,0 +1,109 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Syscall Reference — Plang</title>
+<meta name="description" content="Complete Linux x86-64 syscall table supported by Plang">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<nav class="sidebar">
+<a href="index.html" class="logo"><span class="dot"></span>plang</a>
+<div class="nav-sep">Getting Started</div>
+<a href="installation.html">Installation</a>
+<a href="hello-world.html">Hello World</a>
+<div class="nav-sep">Guide</div>
+<a href="guide-variables.html">Variables</a>
+<a href="guide-functions.html">Functions</a>
+<a href="guide-registers.html">Registers</a>
+<a href="guide-syscalls.html">System Calls</a>
+<a href="guide-structs.html">Structs</a>
+<a href="guide-pointers.html">Pointers</a>
+<div class="nav-sep">Reference</div>
+<a href="reference-registers.html">Register Map</a>
+<a href="reference-types.html">Type System</a>
+<a href="reference-syscalls.html" class="active">Syscall Reference</a>
+</nav>
+
+<main>
+<article>
+<h1>Syscall Reference</h1>
+<p>All system calls supported by Plang's <code>os.*</code> syntax, with their Linux x86-64 syscall numbers.</p>
+<h2>Usage</h2>
+<pre><code class="language-rust"><span class="mac">os.name</span>(arg1, arg2, arg3, ...)
+</code></pre>
+<p>The transpiler places the syscall number in <code>rax</code> and distributes arguments across <code>rdi</code>, <code>rsi</code>, <code>rdx</code>, <code>r10</code>, <code>r8</code>, <code>r9</code> (up to 6 arguments).</p>
+<h2>Process</h2>
+<table><thead><tr><th>Syscall</th><th>Number</th><th>Signature</th></tr></thead><tbody>
+<tr><td><code>os.exit(code)</code></td><td>60</td><td>Terminate the process</td></tr>
+<tr><td><code>os.exit_group(code)</code></td><td>231</td><td>Terminate all threads</td></tr>
+<tr><td><code>os.fork()</code></td><td>57</td><td>Create child process</td></tr>
+<tr><td><code>os.clone(flags, stack, ptid, ctid, regs)</code></td><td>56</td><td>Create child process/thread</td></tr>
+<tr><td><code>os.execve(path, argv, envp)</code></td><td>59</td><td>Execute a program</td></tr>
+<tr><td><code>os.wait4(pid, status, options, rusage)</code></td><td>61</td><td>Wait for process to change state</td></tr>
+<tr><td><code>os.kill(pid, sig)</code></td><td>62</td><td>Send signal to a process</td></tr>
+<tr><td><code>os.getpid()</code></td><td>39</td><td>Get process ID</td></tr>
+<tr><td><code>os.getuid()</code></td><td>102</td><td>Get user ID</td></tr>
+<tr><td><code>os.getgid()</code></td><td>104</td><td>Get group ID</td></tr>
+<tr><td><code>os.gettid()</code></td><td>186</td><td>Get thread ID</td></tr>
+</tbody></table>
+<h2>File I/O</h2>
+<table><thead><tr><th>Syscall</th><th>Number</th><th>Signature</th></tr></thead><tbody>
+<tr><td><code>os.read(fd, buf, count)</code></td><td>0</td><td>Read from file descriptor</td></tr>
+<tr><td><code>os.write(fd, buf, count)</code></td><td>1</td><td>Write to file descriptor</td></tr>
+<tr><td><code>os.open(path, flags, mode)</code></td><td>2</td><td>Open a file</td></tr>
+<tr><td><code>os.close(fd)</code></td><td>3</td><td>Close a file descriptor</td></tr>
+<tr><td><code>os.lseek(fd, offset, whence)</code></td><td>8</td><td>Reposition file offset</td></tr>
+<tr><td><code>os.dup(oldfd)</code></td><td>32</td><td>Duplicate file descriptor</td></tr>
+<tr><td><code>os.dup2(oldfd, newfd)</code></td><td>33</td><td>Duplicate to specific fd</td></tr>
+<tr><td><code>os.pipe(pipefd)</code></td><td>22</td><td>Create a pipe</td></tr>
+<tr><td><code>os.fcntl(fd, cmd, arg)</code></td><td>72</td><td>File control operations</td></tr>
+<tr><td><code>os.ioctl(fd, request, arg)</code></td><td>16</td><td>Device control</td></tr>
+</tbody></table>
+<h2>File System</h2>
+<table><thead><tr><th>Syscall</th><th>Number</th><th>Signature</th></tr></thead><tbody>
+<tr><td><code>os.stat(path, statbuf)</code></td><td>4</td><td>Get file status by path</td></tr>
+<tr><td><code>os.fstat(fd, statbuf)</code></td><td>5</td><td>Get file status by fd</td></tr>
+<tr><td><code>os.lstat(path, statbuf)</code></td><td>6</td><td>Get symlink status</td></tr>
+<tr><td><code>os.access(path, mode)</code></td><td>21</td><td>Check file permissions</td></tr>
+<tr><td><code>os.getcwd(buf, size)</code></td><td>79</td><td>Get current directory</td></tr>
+<tr><td><code>os.chdir(path)</code></td><td>80</td><td>Change directory</td></tr>
+<tr><td><code>os.mkdir(path, mode)</code></td><td>83</td><td>Create directory</td></tr>
+<tr><td><code>os.rmdir(path)</code></td><td>84</td><td>Remove directory</td></tr>
+<tr><td><code>os.unlink(path)</code></td><td>87</td><td>Delete a file</td></tr>
+<tr><td><code>os.chmod(path, mode)</code></td><td>90</td><td>Change file permissions</td></tr>
+<tr><td><code>os.chown(path, owner, group)</code></td><td>92</td><td>Change file ownership</td></tr>
+</tbody></table>
+<h2>Memory</h2>
+<table><thead><tr><th>Syscall</th><th>Number</th><th>Signature</th></tr></thead><tbody>
+<tr><td><code>os.mmap(addr, len, prot, flags, fd, off)</code></td><td>9</td><td>Map memory</td></tr>
+<tr><td><code>os.mprotect(addr, len, prot)</code></td><td>10</td><td>Set memory protection</td></tr>
+<tr><td><code>os.munmap(addr, len)</code></td><td>11</td><td>Unmap memory</td></tr>
+<tr><td><code>os.brk(addr)</code></td><td>12</td><td>Change data segment size</td></tr>
+</tbody></table>
+<h2>I/O Multiplexing</h2>
+<table><thead><tr><th>Syscall</th><th>Number</th><th>Signature</th></tr></thead><tbody>
+<tr><td><code>os.poll(fds, nfds, timeout)</code></td><td>7</td><td>Wait for events on fds</td></tr>
+<tr><td><code>os.select(nfds, readfds, writefds, exceptfds, timeout)</code></td><td>23</td><td>Synchronous I/O multiplexing</td></tr>
+</tbody></table>
+<h2>Networking</h2>
+<table><thead><tr><th>Syscall</th><th>Number</th><th>Signature</th></tr></thead><tbody>
+<tr><td><code>os.socket(domain, type, protocol)</code></td><td>41</td><td>Create a socket</td></tr>
+<tr><td><code>os.connect(sockfd, addr, addrlen)</code></td><td>42</td><td>Connect a socket</td></tr>
+<tr><td><code>os.accept(sockfd, addr, addrlen)</code></td><td>43</td><td>Accept a connection</td></tr>
+<tr><td><code>os.bind(sockfd, addr, addrlen)</code></td><td>49</td><td>Bind socket to address</td></tr>
+<tr><td><code>os.listen(sockfd, backlog)</code></td><td>50</td><td>Listen for connections</td></tr>
+</tbody></table>
+<h2>Time</h2>
+<table><thead><tr><th>Syscall</th><th>Number</th><th>Signature</th></tr></thead><tbody>
+<tr><td><code>os.nanosleep(req, rem)</code></td><td>35</td><td>High-resolution sleep</td></tr>
+</tbody></table>
+
+</article>
+<div class="page-nav">
+<a href="reference-types.html" class="prev">← Type System</a>
+</div>
+</main>
+</body>
+</html>

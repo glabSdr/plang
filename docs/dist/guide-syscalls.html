@@ -1,0 +1,131 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>System Calls — Plang</title>
+<meta name="description" content="Invoking Linux syscalls in Plang">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<nav class="sidebar">
+<a href="index.html" class="logo"><span class="dot"></span>plang</a>
+<div class="nav-sep">Getting Started</div>
+<a href="installation.html">Installation</a>
+<a href="hello-world.html">Hello World</a>
+<div class="nav-sep">Guide</div>
+<a href="guide-variables.html">Variables</a>
+<a href="guide-functions.html">Functions</a>
+<a href="guide-registers.html">Registers</a>
+<a href="guide-syscalls.html" class="active">System Calls</a>
+<a href="guide-structs.html">Structs</a>
+<a href="guide-pointers.html">Pointers</a>
+<div class="nav-sep">Reference</div>
+<a href="reference-registers.html">Register Map</a>
+<a href="reference-types.html">Type System</a>
+<a href="reference-syscalls.html">Syscall Reference</a>
+</nav>
+
+<main>
+<article>
+<h1>System Calls</h1>
+<p>Plang wraps Linux x86-64 system calls with function-like syntax using the <code>os.</code> prefix.</p>
+<h2>Syntax</h2>
+<pre><code class="language-rust"><span class="mac">os.name</span>(arg1, arg2, ...)
+</code></pre>
+<p>This generates the syscall register setup and the <code>syscall</code> instruction automatically.</p>
+<h2>How It Works</h2>
+<pre><code class="language-rust"><span class="mac">os.write</span>(<span class="num">1</span>, <span class="op">&amp;</span>msg, msg_len)
+</code></pre>
+<p>Transpiles to:</p>
+<pre><code class="language-asm">mov <span class="reg">rax</span>, <span class="num">1</span>          ; syscall number <span class="kw">for</span> write
+mov <span class="reg">rdi</span>, <span class="num">1</span>          ; fd = stdout
+mov <span class="reg">rsi</span>, msg        ; buf = pointer to msg
+mov <span class="reg">rdx</span>, msg_len    ; len = msg_len
+syscall
+</code></pre>
+<p>The syscall number is placed in <code>rax</code>, and arguments follow the x86-64 syscall convention:</p>
+<table><thead><tr><th>Position</th><th>Register</th></tr></thead><tbody>
+<tr><td>Syscall #</td><td><code>rax</code></td></tr>
+<tr><td>1st arg</td><td><code>rdi</code></td></tr>
+<tr><td>2nd arg</td><td><code>rsi</code></td></tr>
+<tr><td>3rd arg</td><td><code>rdx</code></td></tr>
+<tr><td>4th arg</td><td><code>r10</code></td></tr>
+<tr><td>5th arg</td><td><code>r8</code></td></tr>
+<tr><td>6th arg</td><td><code>r9</code></td></tr>
+</tbody></table>
+<h2>Common Syscalls</h2>
+<h3>Process</h3>
+<pre><code class="language-rust"><span class="mac">os.exit</span>(<span class="num">0</span>)              <span class="cmt">// exit with code 0</span>
+<span class="mac">os.exit_group</span>(<span class="num">0</span>)        <span class="cmt">// exit all threads</span>
+</code></pre>
+<h3>File I/O</h3>
+<pre><code class="language-rust"><span class="mac">os.read</span>(fd, <span class="op">&amp;</span>buf, len)       <span class="cmt">// read from fd</span>
+<span class="mac">os.write</span>(fd, <span class="op">&amp;</span>buf, len)      <span class="cmt">// write to fd</span>
+<span class="mac">os.open</span>(<span class="op">&amp;</span>path, flags, mode)  <span class="cmt">// open file</span>
+<span class="mac">os.close</span>(fd)                 <span class="cmt">// close fd</span>
+</code></pre>
+<h3>Memory</h3>
+<pre><code class="language-rust"><span class="mac">os.mmap</span>(addr, len, prot, flags, fd, offset)
+<span class="mac">os.munmap</span>(addr, len)
+<span class="mac">os.mprotect</span>(addr, len, prot)
+<span class="mac">os.brk</span>(addr)
+</code></pre>
+<h2>Supported Syscalls</h2>
+<table><thead><tr><th>Syscall</th><th>Number</th><th>Description</th></tr></thead><tbody>
+<tr><td><code>read</code></td><td>0</td><td>Read from file descriptor</td></tr>
+<tr><td><code>write</code></td><td>1</td><td>Write to file descriptor</td></tr>
+<tr><td><code>open</code></td><td>2</td><td>Open file</td></tr>
+<tr><td><code>close</code></td><td>3</td><td>Close file descriptor</td></tr>
+<tr><td><code>stat</code></td><td>4</td><td>Get file status</td></tr>
+<tr><td><code>fstat</code></td><td>5</td><td>Get file status (by fd)</td></tr>
+<tr><td><code>lstat</code></td><td>6</td><td>Get symbolic link status</td></tr>
+<tr><td><code>poll</code></td><td>7</td><td>Wait for events on file descriptors</td></tr>
+<tr><td><code>lseek</code></td><td>8</td><td>Seek in file</td></tr>
+<tr><td><code>mmap</code></td><td>9</td><td>Map memory</td></tr>
+<tr><td><code>mprotect</code></td><td>10</td><td>Set memory protection</td></tr>
+<tr><td><code>munmap</code></td><td>11</td><td>Unmap memory</td></tr>
+<tr><td><code>brk</code></td><td>12</td><td>Change data segment size</td></tr>
+<tr><td><code>ioctl</code></td><td>16</td><td>Device control</td></tr>
+<tr><td><code>access</code></td><td>21</td><td>Check file permissions</td></tr>
+<tr><td><code>pipe</code></td><td>22</td><td>Create pipe</td></tr>
+<tr><td><code>select</code></td><td>23</td><td>Synchronous I/O multiplexing</td></tr>
+<tr><td><code>dup</code></td><td>32</td><td>Duplicate file descriptor</td></tr>
+<tr><td><code>dup2</code></td><td>33</td><td>Duplicate to specific fd</td></tr>
+<tr><td><code>nanosleep</code></td><td>35</td><td>High-resolution sleep</td></tr>
+<tr><td><code>getpid</code></td><td>39</td><td>Get process ID</td></tr>
+<tr><td><code>fork</code></td><td>57</td><td>Create child process</td></tr>
+<tr><td><code>execve</code></td><td>59</td><td>Execute program</td></tr>
+<tr><td><code>exit</code></td><td>60</td><td>Terminate process</td></tr>
+<tr><td><code>wait4</code></td><td>61</td><td>Wait for process</td></tr>
+<tr><td><code>kill</code></td><td>62</td><td>Send signal</td></tr>
+<tr><td><code>fcntl</code></td><td>72</td><td>File control</td></tr>
+<tr><td><code>getcwd</code></td><td>79</td><td>Get current directory</td></tr>
+<tr><td><code>chdir</code></td><td>80</td><td>Change directory</td></tr>
+<tr><td><code>mkdir</code></td><td>83</td><td>Create directory</td></tr>
+<tr><td><code>rmdir</code></td><td>84</td><td>Remove directory</td></tr>
+<tr><td><code>unlink</code></td><td>87</td><td>Delete file</td></tr>
+<tr><td><code>chmod</code></td><td>90</td><td>Change file mode</td></tr>
+<tr><td><code>chown</code></td><td>92</td><td>Change file owner</td></tr>
+<tr><td><code>getuid</code></td><td>102</td><td>Get user ID</td></tr>
+<tr><td><code>getgid</code></td><td>104</td><td>Get group ID</td></tr>
+<tr><td><code>gettid</code></td><td>186</td><td>Get thread ID</td></tr>
+<tr><td><code>socket</code></td><td>41</td><td>Create socket</td></tr>
+<tr><td><code>connect</code></td><td>42</td><td>Connect socket</td></tr>
+<tr><td><code>accept</code></td><td>43</td><td>Accept connection</td></tr>
+<tr><td><code>bind</code></td><td>49</td><td>Bind socket</td></tr>
+<tr><td><code>listen</code></td><td>50</td><td>Listen on socket</td></tr>
+<tr><td><code>clone</code></td><td>56</td><td>Create child process/thread</td></tr>
+<tr><td><code>exit_group</code></td><td>231</td><td>Exit all threads</td></tr>
+</tbody></table>
+<blockquote>
+<p><strong>⚠ Warning</strong>: Unknown syscall names (e.g. <code>os.foobar(...)</code>) are <strong>not matched</strong> and will be passed through as-is, likely causing an assembler error.</p>
+</blockquote>
+
+</article>
+<div class="page-nav">
+<a href="guide-registers.html" class="prev">← Registers</a><a href="guide-structs.html" class="next">Structs →</a>
+</div>
+</main>
+</body>
+</html>

@@ -1,0 +1,78 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Plang — Plang</title>
+<meta name="description" content="A Rust-like assembly language for x86-64 Linux">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<nav class="sidebar">
+<a href="index.html" class="logo"><span class="dot"></span>plang</a>
+<div class="nav-sep">Getting Started</div>
+<a href="installation.html">Installation</a>
+<a href="hello-world.html">Hello World</a>
+<div class="nav-sep">Guide</div>
+<a href="guide-variables.html">Variables</a>
+<a href="guide-functions.html">Functions</a>
+<a href="guide-registers.html">Registers</a>
+<a href="guide-syscalls.html">System Calls</a>
+<a href="guide-structs.html">Structs</a>
+<a href="guide-pointers.html">Pointers</a>
+<div class="nav-sep">Reference</div>
+<a href="reference-registers.html">Register Map</a>
+<a href="reference-types.html">Type System</a>
+<a href="reference-syscalls.html">Syscall Reference</a>
+</nav>
+
+<main>
+<article>
+<h1>Plang</h1>
+<p><strong>Plang</strong> is a high-level assembly language that transpiles into <a href="https://flatassembler.net/docs.php?article=fasmg">fasmg</a>-compatible x86-64 assembly. It combines the readability of Rust-like syntax with the low-level power of native assembly.</p>
+<h2>Why Plang?</h2>
+<p>Writing raw assembly is powerful but verbose and error-prone. Plang makes it more approachable:</p>
+<ul>
+<li><strong>Readable syntax</strong> — functions, variables, and structs look like Rust</li>
+<li><strong>Custom register naming</strong> — <code>r0</code>, <code>r1</code>, <code>ret0</code> instead of cryptic <code>rdi</code>, <code>rsi</code>, <code>rax</code></li>
+<li><strong>Automatic layout</strong> — data and code segments are managed for you</li>
+<li><strong>System calls as functions</strong> — <code>os.write(1, &amp;msg, len)</code> instead of manual register setup</li>
+<li><strong>Zero overhead</strong> — transpiles 1:1 to assembly, no runtime</li>
+</ul>
+<h2>Quick Example</h2>
+<pre><code class="language-rust"><span class="kw">use</span> 'format.inc'
+
+<span class="kw">struct</span> <span class="typ">Message</span> {
+    buf: <span class="op">&amp;</span>str
+    len: <span class="typ">u64</span>
+}
+
+<span class="kw">fn</span> main () {
+    <span class="kw">let</span> msg: str = <span class="str">&quot;Hello, World!&quot;</span>
+    <span class="kw">let</span> msg_len: <span class="typ">u64</span> = msg.<span class="fn-name">len</span>()
+
+    <span class="fn-name">print</span>(<span class="num">1</span>, <span class="op">&amp;</span>msg, msg_len)
+    <span class="mac">os.exit</span>(<span class="num">0</span>)
+}
+
+<span class="kw">fn</span> print (fd: <span class="typ">i64</span>, buf: <span class="op">&amp;</span>str, len: <span class="typ">i64</span>) {
+    <span class="mac">os.write</span>(fd, buf, len)
+    <span class="kw">return</span>
+}
+</code></pre>
+<p>This transpiles into a fully valid fasmg ELF64 executable.</p>
+<h2>What's Next?</h2>
+<ul>
+<li><a href="installation.html">Installation</a></li>
+<li><a href="hello-world.html">Hello World</a></li>
+<li><a href="guide-variables.html">Language Guide</a></li>
+<li><a href="reference-syscalls.html">Syscall Reference</a></li>
+</ul>
+
+</article>
+<div class="page-nav">
+<a href="installation.html" class="next">Installation →</a>
+</div>
+</main>
+</body>
+</html>

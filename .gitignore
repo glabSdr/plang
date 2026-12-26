@@ -1,0 +1,7 @@
+/target
+/transpile/target
+/.idea
+/tools/ide/plang-jetbrains/.gradle
+/tools/ide/plang-jetbrains/build
+/tools/ide/plang-jetbrains/gradlew
+/tools/ide/plang-jetbrains/gradlew.bat

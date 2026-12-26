@@ -1,0 +1,13 @@
+{
+  "title": "Docs",
+  "pages": [
+    "index",
+    "---Getting Started---",
+    "installation",
+    "hello-world",
+    "---Guide---",
+    "...guide",
+    "---Reference---",
+    "...reference"
+  ]
+}

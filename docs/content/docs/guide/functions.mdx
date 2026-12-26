@@ -1,0 +1,151 @@
+---
+title: Functions
+description: Defining and calling functions in Plang
+---
+
+# Functions
+
+Functions in Plang use Rust-like syntax with explicit argument types.
+
+## Declaring Functions
+
+```rust
+fn name (arg1: type, arg2: type) {
+    // body
+}
+```
+
+### Entry Point
+
+`fn main ()` is the program entry point. The transpiler automatically generates `entry _start` and the `_start:` label:
+
+```rust
+fn main () {
+    os.exit(0)
+}
+```
+
+```asm
+entry _start
+_start:
+    mov rax, 60
+    mov rdi, 0
+    syscall
+```
+
+### Regular Functions
+
+Any other function becomes a labeled block:
+
+```rust
+fn greet () {
+    // ...
+}
+```
+
+```asm
+greet:
+    ; ...
+```
+
+## Function Arguments
+
+Functions can accept up to **6 register arguments**, following the x86-64 calling convention:
+
+| Position | Plang Register | Hardware Register |
+|----------|---------------|-------------------|
+| 1st arg | `r0` | `rdi` |
+| 2nd arg | `r1` | `rsi` |
+| 3rd arg | `ret1` | `rdx` |
+| 4th arg | `l3` | `r10` |
+| 5th arg | `l1` | `r8` |
+| 6th arg | `l2` | `r9` |
+
+Arguments can have arbitrary names. The transpiler maps them to the corresponding registers throughout the function body:
+
+```rust
+fn print (fd: i64, buf: &str, len: i64) {
+    os.write(fd, buf, len)
+    return
+}
+```
+
+Here `fd` → `r0` (rdi), `buf` → `r1` (rsi), `len` → `ret1` (rdx). Every reference to `fd`, `buf`, or `len` inside the function is replaced with the mapped register name.
+
+## Calling Functions
+
+Call a function with parentheses:
+
+```rust
+// No arguments
+greet()
+
+// With arguments
+print(1, &msg, msg_len)
+```
+
+Arguments are assigned to registers in order before the `call` instruction:
+
+```rust
+print(1, &msg, msg_len)
+```
+
+```asm
+mov rdi, 1
+mov rsi, msg
+mov rdx, msg_len
+call print
+```
+
+## Struct Reference Parameters
+
+Functions can accept struct references using `&StructName` syntax. Inside the function body, struct field names are available directly — no dot notation required:
+
+```rust
+fn print (fd: i64, hs: &HelloStruct) {
+    os.write(fd, string_field, num_field)
+    return
+}
+```
+
+The transpiler replaces bare field names with `[register + offset]` memory accesses based on the struct layout. See [Structs](/docs/guide/structs) for details.
+
+## Return Statement
+
+Return values using `return`. Up to two values can be returned (in `ret0`/rax and `ret1`/rdx):
+
+```rust
+// Return nothing (bare ret)
+return
+
+// Return one value
+return 42
+
+// Return two values
+return 4, 10
+```
+
+Generated assembly:
+
+```asm
+; return
+ret
+
+; return 42
+mov rax, 42
+ret
+
+; return 4, 10
+mov rax, 4
+mov rdx, 10
+ret
+```
+
+## Segments
+
+Plang automatically manages code segments:
+
+- Code **inside functions** → `segment readable executable`
+- Code **outside functions** (data) → `segment readable writeable`
+
+You never need to write segment directives manually.

@@ -1,0 +1,93 @@
+---
+title: Variables
+description: Declaring and using variables in Plang
+---
+
+# Variables
+
+Plang uses `let` declarations with explicit types, similar to Rust.
+
+## Syntax
+
+```rust
+let name: type = value
+```
+
+## Data Types
+
+| Plang Type | fasmg Directive | Size | Description |
+|------------|-----------------|------|-------------|
+| `str` | `db` + CR/LF | varies | String with automatic line ending |
+| `i8` | `db` | 1 byte | Signed 8-bit integer |
+| `u8` | `db` | 1 byte | Unsigned 8-bit integer |
+| `i16` | `dw` | 2 bytes | Signed 16-bit integer |
+| `u16` | `dw` | 2 bytes | Unsigned 16-bit integer |
+| `i32` | `dd` | 4 bytes | Signed 32-bit integer |
+| `u32` | `dd` | 4 bytes | Unsigned 32-bit integer |
+| `i64` | `dq` | 8 bytes | Signed 64-bit integer |
+| `u64` | `dq` | 8 bytes | Unsigned 64-bit integer |
+
+## Global Variables
+
+Variables declared outside of functions live in the data segment:
+
+```rust
+let msg: str = "Hello"
+let count: i64 = 42
+let flag: u8 = 1
+```
+
+Transpiles to:
+
+```asm
+segment readable writeable
+msg db 'Hello', 13, 10
+count dq 42
+flag db 1
+```
+
+## Local Variables (In Functions)
+
+Variables declared inside functions are allocated to registers:
+
+```rust
+fn main () {
+    let x: i64 = 10
+    let y: i64 = 20
+}
+```
+
+The first four local variables use registers `l1` (r8), `l2` (r9), `l3` (r10), `l0` (r11). If more than four locals are needed, stack allocation is used.
+
+### Strings in Functions
+
+String variables declared inside a function are special. The string buffer is placed in the **global data segment**, and a register holds a pointer to it:
+
+```rust
+fn main () {
+    let msg: str = "Hi"
+}
+```
+
+Generates:
+- `msg db 'Hi', 13, 10` in the data segment
+- `mov r8, msg` in the code (pointer in register `l1`)
+
+## The `.len()` Method
+
+Compute the compile-time length of a string with `.len()`:
+
+```rust
+let msg: str = "Hello"
+let msg_len: u64 = msg.len()
+```
+
+This emits `msg_len = $ - msg` — a fasmg compile-time constant. No register is allocated for the length; it's usable directly as an immediate value.
+
+<Callout type="info">
+`.len()` works both in global scope and inside functions. It always produces a compile-time constant, never a runtime calculation.
+</Callout>
+
+## String Quoting
+
+Plang source uses double quotes (`"Hello"`), which are automatically converted to single quotes (`'Hello'`) in the fasmg output, as fasmg requires.

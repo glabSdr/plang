@@ -1,0 +1,59 @@
+---
+title: Installation
+description: How to install and set up Plang
+---
+
+# Installation
+
+Plang requires two components: the **transpiler** (written in Rust) and **fasmg** (the target assembler).
+
+## Prerequisites
+
+- [Rust](https://rustup.rs/) (1.70+)
+- [fasmg](https://flatassembler.net/) (flat assembler g)
+- Linux x86-64
+
+## Installing fasmg
+
+Download fasmg from the [official site](https://flatassembler.net/download.php) and place the binary in your `PATH`.
+
+Make sure the include files are accessible. Plang expects `format.inc` in your include path:
+
+```bash
+~/Desktop/Glab/plang/include/format.inc
+```
+
+## Building the Transpiler
+
+Clone the repository and build with Cargo:
+
+```bash
+git clone <repo-url> plang
+cd plang
+cargo build --release
+```
+
+The binary will be at `target/release/reg_rename`.
+
+## Usage
+
+Transpile a `.p` file to `.asm`:
+
+```bash
+./reg_rename hello.p
+```
+
+This produces `hello.asm`. Then assemble with fasmg:
+
+```bash
+fasmg hello.asm hello
+chmod +x hello
+./hello
+```
+
+## File Extensions
+
+| Extension | Description |
+|-----------|-------------|
+| `.p` | Plang source file |
+| `.asm` | Generated fasmg assembly |
