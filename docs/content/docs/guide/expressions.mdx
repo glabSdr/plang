@@ -1,0 +1,130 @@
+---
+title: Inline Expressions
+description: Arithmetic and bitwise expressions in Plang
+---
+
+# Inline Expressions
+
+Plang supports inline arithmetic and bitwise expressions that compile directly to x86-64 instructions. No runtime library is needed — all operations map 1:1 to hardware instructions.
+
+## Syntax
+
+Expressions appear on the right side of an assignment or in a condition:
+
+```rust
+result = a + b
+result = x * 3
+result = n % 5
+```
+
+## Supported Operators
+
+| Operator | Operation | x86-64 Instruction |
+|----------|-----------|-------------------|
+| `+` | Addition | `add` |
+| `-` | Subtraction | `sub` |
+| `*` | Multiplication | `imul` |
+| `/` | Division | `idiv` (quotient in rax) |
+| `%` | Modulo | `idiv` (remainder in rdx) |
+| `<<` | Shift left | `shl` |
+| `>>` | Shift right | `shr` |
+| `&` | Bitwise AND | `and` |
+| `\|` | Bitwise OR | `or` |
+| `^` | Bitwise XOR | `xor` |
+
+## How It Works
+
+### Simple Operations
+
+For `+`, `-`, `*`, the transpiler generates:
+
+```rust
+result = a + b
+```
+
+```asm
+mov rax, a
+add rax, b
+mov result, rax
+```
+
+### Division and Modulo
+
+Division and modulo use the `idiv` instruction, which divides `rdx:rax` by the operand:
+
+```rust
+result = n / 3
+```
+
+```asm
+mov rax, n
+xor rdx, rdx       ; clear rdx (upper half of dividend)
+mov rcx, 3
+idiv rcx            ; rax = quotient, rdx = remainder
+mov result, rax
+```
+
+For modulo (`%`), the remainder is taken from `rdx` instead:
+
+```rust
+result = n % 5
+```
+
+```asm
+mov rax, n
+xor rdx, rdx
+mov rcx, 5
+idiv rcx
+mov result, rdx    ; remainder
+```
+
+### Bitwise and Shift Operations
+
+```rust
+flags = value & 0xFF
+shifted = x << 4
+mixed = a ^ b
+```
+
+```asm
+mov rax, value
+and rax, 0xFF
+mov flags, rax
+
+mov rax, x
+shl rax, 4
+mov shifted, rax
+
+mov rax, a
+xor rax, b
+mov mixed, rax
+```
+
+## Usage in Control Flow
+
+Expressions work directly in conditions and loop bodies:
+
+```rust
+for i in 1..101 {
+    if i % 15 == 0 {
+        // FizzBuzz
+    } else if i % 3 == 0 {
+        // Fizz
+    } else if i % 5 == 0 {
+        // Buzz
+    }
+}
+```
+
+```rust
+loop {
+    counter = counter + 1
+    if counter >= 100 {
+        break
+    }
+}
+```
+
+<Callout type="info">
+Expressions are currently limited to two operands (e.g., `a + b`). Chained expressions like `a + b + c` require multiple lines. Parenthesized subexpressions are not yet supported.
+</Callout>

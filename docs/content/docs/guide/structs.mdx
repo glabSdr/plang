@@ -29,6 +29,7 @@ Each field has a name and a type, one per line. No commas needed.
 | `i32`, `u32` | `dd` | 4 |
 | `i64`, `u64` | `dq` | 8 |
 | `&str` | `dq` | 8 (pointer) |
+| `[u8; N]` | `db N dup ?` | N |
 
 Strings in structs are always stored **by reference** (`&str` becomes a pointer — `dq`).
 
@@ -122,6 +123,33 @@ mov qword [hs.num_field], __msg_len
 mov qword [hs.string_field], msg
 ```
 
+## Static Buffer Fields
+
+Structs can contain fixed-size byte buffers using the `[u8; N]` syntax:
+
+```rust
+struct Packet {
+    data: [u8; 512]
+    size: u64
+}
+```
+
+Transpiles to:
+
+```asm
+struc Packet
+    label .
+    .data db 512 dup ?
+    .size dq ?
+end struc
+```
+
+Buffer fields are always uninitialized (`dup ?`) within the struct definition — values are written at runtime.
+
+<Callout type="info">
+The `[u8; N]` type is the only array type currently supported. See the [Variables](/docs/guide/variables) guide for standalone buffer declarations.
+</Callout>
+
 ## Struct References in Functions
 
 Functions can accept struct references as parameters using `&StructName` syntax. Inside the function body, you can access struct fields by their bare names — no dot notation needed:
@@ -133,24 +161,193 @@ fn print (fd: i64, hs: &HelloStruct) {
 }
 ```
 
-The transpiler automatically replaces bare field names with memory accesses relative to the register holding the struct pointer:
+The transpiler automatically replaces bare field names with memory accesses relative to the callee-saved register holding the struct pointer:
 
 ```asm
 print:
-    ; hs is in rsi (2nd arg register)
-    ; string_field → [rsi + 8]  (offset 8: after num_field's 8 bytes)
-    ; num_field    → [rsi + 0]  (offset 0: first field)
+    push rbx
+    push rbp
+    mov rbx, rdi           ; fd preserved in rbx
+    mov rbp, rsi           ; hs preserved in rbp
     mov rax, 1
-    mov rdi, rdi
-    mov rsi, [rsi + 8]
-    mov rdx, [rsi + 0]
+    mov rdi, rbx
+    mov rsi, [rbp + 8]     ; string_field (offset 8)
+    mov rdx, [rbp]         ; num_field (offset 0)
     syscall
+    pop rbp
+    pop rbx
     ret
 ```
 
 <Callout type="info">
-Field offsets are calculated automatically based on field sizes. The transpiler also reorders `mov` instructions when necessary to prevent register clobbering — for example, if `rsi` is both the struct pointer source and a syscall argument destination.
+Field offsets are calculated automatically based on field sizes. The transpiler also reorders `mov` instructions when necessary to prevent register clobbering. Arguments are preserved in callee-saved registers (`rbx`, `rbp`, `r12`–`r15`) so struct field accesses remain valid across syscalls and function calls.
 </Callout>
+
+## Methods (impl blocks)
+
+Plang supports struct methods through `impl` blocks, following Rust-like syntax. Methods are functions bound to a specific struct that have implicit access to the instance's fields via the `self` keyword.
+
+### Defining Methods
+
+```rust
+struct Point {
+    x: i64
+    y: i64
+}
+
+impl Point {
+    fn get_x() {
+        return self.x
+    }
+
+    fn set_x(val: i64) {
+        self.x = val
+    }
+
+    fn new() {
+        Point {
+            x: 10
+            y: 20
+        }
+    }
+}
+```
+
+Each method inside an `impl` block has an implicit `self` parameter — a reference to the struct instance the method is called on. You access fields with `self.field_name`.
+
+### Calling Methods
+
+Use dot notation on a struct instance:
+
+```rust
+let p = Point.new()
+
+fn main() {
+    p.set_x(42)
+    let v = p.get_x()
+    os.exit(v)
+}
+```
+
+The transpiler transforms method calls into regular function calls with the instance address as the first argument:
+
+```asm
+; p.set_x(42) becomes:
+mov rdi, p          ; &self (address of p)
+mov rsi, 42         ; val
+call Point_set_x
+```
+
+### Constructor: `new()`
+
+The `new()` method is a special **constructor** — it is pure syntactic sugar over struct initialization. A constructor must contain only a struct literal and cannot have arbitrary code:
+
+```rust
+impl Point {
+    fn new() {
+        Point {
+            x: 10
+            y: 20
+        }
+    }
+}
+```
+
+Using the constructor:
+
+```rust
+let p = Point.new()
+```
+
+This is equivalent to writing:
+
+```rust
+let p: Point {
+    x: 10
+    y: 20
+}
+```
+
+Both produce identical assembly output:
+
+```asm
+p.x dq 10
+p.y dq 20
+```
+
+<Callout type="info">
+You can use `Self { ... }` instead of `StructName { ... }` inside the constructor body — they are equivalent.
+</Callout>
+
+<Callout type="warn">
+The `new()` method **must** return a struct literal. It cannot contain arbitrary logic, function calls, or conditional code. It is strictly a shorthand for field initialization.
+</Callout>
+
+### How Methods Work Internally
+
+Methods are transpiled into regular functions with **name mangling**: `StructName_methodName`. The `self` keyword becomes an implicit `&StructName` first parameter. For example:
+
+```rust
+impl Point {
+    fn set_x(val: i64) {
+        self.x = val
+    }
+}
+```
+
+Is equivalent to:
+
+```rust
+fn Point_set_x(self: &Point, val: i64) {
+    x = val
+}
+```
+
+The generated assembly for the method body uses callee-saved registers to preserve the struct pointer (`self`) and arguments:
+
+```asm
+Point_set_x:
+    push rbx
+    push rbp
+    mov rbx, rdi        ; self → rbx (callee-saved)
+    mov rbp, rsi        ; val → rbp (callee-saved)
+    mov [rbx], rbp      ; self.x = val (x at offset 0)
+.Point_set_x_epilogue:
+    pop rbp
+    pop rbx
+    ret
+```
+
+A getter method:
+
+```asm
+Point_get_x:
+    push rbx
+    mov rbx, rdi        ; self → rbx
+    mov rax, [rbx]      ; return self.x
+    jmp .Point_get_x_epilogue
+.Point_get_x_epilogue:
+    pop rbx
+    ret
+```
+
+<Callout type="info">
+The built-in `.len()` method on strings is not affected by `impl` blocks — it always produces a compile-time constant and is never treated as a struct method.
+</Callout>
+
+### Method Return Values
+
+Methods that return a value store it in `rax`, just like regular functions. You can capture the result with `let`:
+
+```rust
+let v = p.get_x()
+```
+
+```asm
+mov rdi, p
+call Point_get_x
+mov r8, rax          ; v stored in local register
+```
 
 ## Output Order
 
@@ -178,26 +375,36 @@ segment readable executable
 ```rust
 use 'format.inc'
 
-struct HelloStruct {
-    num_field: i64
-    string_field: &str
+struct Point {
+    x: i64
+    y: i64
 }
 
-fn main () {
-    let msg: str = "Hello, World!"
-    let hs: HelloStruct {
-        num_field: msg.len()
-        string_field: &msg
+impl Point {
+    fn get_x() {
+        return self.x
     }
 
-    print(1, &hs)
-    os.exit(0)
+    fn set_x(val: i64) {
+        self.x = val
+    }
+
+    fn new() {
+        Point {
+            x: 0
+            y: 0
+        }
+    }
 }
 
-fn print (fd: i64, hs: &HelloStruct) {
-    os.write(fd, string_field, num_field)
-    return
+let p = Point.new()
+
+fn main () {
+    p.set_x(42)
+    let result = p.get_x()
+
+    os.exit(result)
 }
 ```
 
-This program defines a struct with a string pointer and its length, initializes it from `msg`, then passes a reference to `print` which accesses the fields directly by name.
+This program defines a `Point` struct with methods, creates an instance via the constructor, sets `x` to 42, reads it back, and exits with that value as the exit code.

@@ -72,6 +72,28 @@ msg_len = $ - msg
 
 The `= $ - label` idiom computes the byte distance from the label to the current position, giving the total byte length of the data including the `\r\n` suffix.
 
+## Buffer Type
+
+| Plang Type | fasmg Directive | Size | Description |
+|------------|----------------|------|-------------|
+| `[u8; N]` | `db N dup` | N bytes | Fixed-size byte buffer |
+
+The buffer type `[u8; N]` creates a contiguous block of `N` bytes. It can be used both as a standalone variable and as a struct field:
+
+```rust
+let buf: [u8; 512] = [0: 512]
+```
+
+```asm
+buf db 512 dup 0
+```
+
+The initializer syntax `[value: count]` fills the buffer with `count` repetitions of `value`. Omitting the initializer leaves the buffer uninitialized (`dup ?`).
+
+<Callout type="info">
+`[u8; N]` is currently the only array type supported. The size `N` must be a compile-time constant.
+</Callout>
+
 ## Struct Types
 
 User-defined struct types are also valid in `let` declarations:
@@ -85,4 +107,4 @@ struct Point {
 let origin: Point
 ```
 
-See the [Structs guide](/docs/guide/structs) for details.
+Structs support methods via `impl` blocks, with constructors (`new()`) and instance methods that use `self` to access fields. See the [Structs guide](/docs/guide/structs) for details.

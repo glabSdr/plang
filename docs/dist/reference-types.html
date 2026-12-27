@@ -20,6 +20,8 @@
 <a href="guide-syscalls.html">System Calls</a>
 <a href="guide-structs.html">Structs</a>
 <a href="guide-pointers.html">Pointers</a>
+<a href="guide-control-flow.html">Control Flow</a>
+<a href="guide-expressions.html">Inline Expressions</a>
 <div class="nav-sep">Reference</div>
 <a href="reference-registers.html">Register Map</a>
 <a href="reference-types.html" class="active">Type System</a>
@@ -73,6 +75,19 @@
 msg_len = $ - msg
 </code></pre>
 <p>The <code>= $ - label</code> idiom computes the byte distance from the label to the current position, giving the total byte length of the data including the <code>\r\n</code> suffix.</p>
+<h2>Buffer Type</h2>
+<table><thead><tr><th>Plang Type</th><th>fasmg Directive</th><th>Size</th><th>Description</th></tr></thead><tbody>
+<tr><td><code>[u8; N]</code></td><td><code>db N dup</code></td><td>N bytes</td><td>Fixed-size byte buffer</td></tr>
+</tbody></table>
+<p>The buffer type <code>[u8; N]</code> creates a contiguous block of <code>N</code> bytes. It can be used both as a standalone variable and as a struct field:</p>
+<pre><code class="language-rust"><span class="kw">let</span> buf: [<span class="typ">u8</span>; <span class="num">512</span>] = [<span class="num">0</span>: <span class="num">512</span>]
+</code></pre>
+<pre><code class="language-asm">buf db <span class="num">512</span> dup <span class="num">0</span>
+</code></pre>
+<p>The initializer syntax <code>[value: count]</code> fills the buffer with <code>count</code> repetitions of <code>value</code>. Omitting the initializer leaves the buffer uninitialized (<code>dup ?</code>).</p>
+<blockquote>
+<p><strong>ℹ Note</strong>: <code>[u8; N]</code> is currently the only array type supported. The size <code>N</code> must be a compile-time constant.</p>
+</blockquote>
 <h2>Struct Types</h2>
 <p>User-defined struct types are also valid in <code>let</code> declarations:</p>
 <pre><code class="language-rust"><span class="kw">struct</span> <span class="typ">Point</span> {
@@ -82,7 +97,7 @@ msg_len = $ - msg
 
 <span class="kw">let</span> origin: <span class="typ">Point</span>
 </code></pre>
-<p>See the <a href="guide-structs.html">Structs guide</a> for details.</p>
+<p>Structs support methods via <code>impl</code> blocks, with constructors (<code>new()</code>) and instance methods that use <code>self</code> to access fields. See the <a href="guide-structs.html">Structs guide</a> for details.</p>
 
 </article>
 <div class="page-nav">

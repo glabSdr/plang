@@ -72,6 +72,47 @@ fn print (fd: i64, buf: &str, len: i64) {
 
 Here `fd` → `r0` (rdi), `buf` → `r1` (rsi), `len` → `ret1` (rdx). Every reference to `fd`, `buf`, or `len` inside the function is replaced with the mapped register name.
 
+### Argument Preservation (Callee-Saved Registers)
+
+Function arguments arrive in caller-saved registers (`rdi`, `rsi`, `rdx`, etc.), which can be overwritten by syscalls and nested function calls. To prevent this, the transpiler automatically copies arguments into callee-saved registers (`rbx`, `rbp`, `r12`–`r15`) at function entry:
+
+```rust
+fn greet (msg: &str, len: i64) {
+    os.write(1, msg, len)
+    return
+}
+```
+
+```asm
+greet:
+    push rbx
+    push rbp
+    mov rbx, rdi           ; msg preserved in rbx
+    mov rbp, rsi           ; len preserved in rbp
+    mov rax, 1
+    mov rdi, 1
+    mov rsi, rbx           ; msg from callee-saved
+    mov rdx, rbp           ; len from callee-saved
+    syscall
+    pop rbp
+    pop rbx
+    ret
+```
+
+This ensures that argument values survive any syscalls or nested function calls within the function body. The `main` function (`_start`) is excluded from this — it doesn't need preservation since it never returns.
+
+### Automatic Return
+
+Non-main functions automatically get a `ret` instruction at the end if one is not already present. This prevents execution from "falling through" into the next function:
+
+```rust
+fn hello () {
+    os.write(1, &msg, msg_len)
+}
+```
+
+The transpiler inserts `ret` after the function body, so you don't need an explicit `return` statement (though you can still use one).
+
 ## Calling Functions
 
 Call a function with parentheses:
@@ -96,6 +137,23 @@ mov rsi, msg
 mov rdx, msg_len
 call print
 ```
+
+## Struct Methods
+
+Structs can have methods defined in `impl` blocks. Methods are syntactic sugar over regular functions — the transpiler generates a function with a mangled name (`StructName_methodName`) and an implicit `&StructName` first parameter for `self`:
+
+```rust
+impl Point {
+    fn get_x() {
+        return self.x
+    }
+}
+
+// Calling:
+let v = p.get_x()
+```
+
+The call `p.get_x()` becomes `Point_get_x(&p)` in the generated assembly. See the [Structs guide](/docs/guide/structs#methods-impl-blocks) for full details on `impl` blocks, constructors, and method dispatch.
 
 ## Struct Reference Parameters
 

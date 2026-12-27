@@ -1,0 +1,128 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Inline Expressions — Plang</title>
+<meta name="description" content="Arithmetic and bitwise expressions in Plang">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<nav class="sidebar">
+<a href="index.html" class="logo"><span class="dot"></span>plang</a>
+<div class="nav-sep">Getting Started</div>
+<a href="installation.html">Installation</a>
+<a href="hello-world.html">Hello World</a>
+<div class="nav-sep">Guide</div>
+<a href="guide-variables.html">Variables</a>
+<a href="guide-functions.html">Functions</a>
+<a href="guide-registers.html">Registers</a>
+<a href="guide-syscalls.html">System Calls</a>
+<a href="guide-structs.html">Structs</a>
+<a href="guide-pointers.html">Pointers</a>
+<a href="guide-control-flow.html">Control Flow</a>
+<a href="guide-expressions.html" class="active">Inline Expressions</a>
+<div class="nav-sep">Reference</div>
+<a href="reference-registers.html">Register Map</a>
+<a href="reference-types.html">Type System</a>
+<a href="reference-syscalls.html">Syscall Reference</a>
+</nav>
+
+<main>
+<article>
+<h1>Inline Expressions</h1>
+<p>Plang supports inline arithmetic and bitwise expressions that compile directly to x86-64 instructions. No runtime library is needed — all operations map 1:1 to hardware instructions.</p>
+<h2>Syntax</h2>
+<p>Expressions appear on the right side of an assignment or in a condition:</p>
+<pre><code class="language-rust">result = a + b
+result = x * <span class="num">3</span>
+result = n % <span class="num">5</span>
+</code></pre>
+<h2>Supported Operators</h2>
+<table><thead><tr><th>Operator</th><th>Operation</th><th>x86-64 Instruction</th></tr></thead><tbody>
+<tr><td><code>+</code></td><td>Addition</td><td><code>add</code></td></tr>
+<tr><td><code>-</code></td><td>Subtraction</td><td><code>sub</code></td></tr>
+<tr><td><code>*</code></td><td>Multiplication</td><td><code>imul</code></td></tr>
+<tr><td><code>/</code></td><td>Division</td><td><code>idiv</code> (quotient in rax)</td></tr>
+<tr><td><code>%</code></td><td>Modulo</td><td><code>idiv</code> (remainder in rdx)</td></tr>
+<tr><td><code>&lt;&lt;</code></td><td>Shift left</td><td><code>shl</code></td></tr>
+<tr><td><code>&gt;&gt;</code></td><td>Shift right</td><td><code>shr</code></td></tr>
+<tr><td><code>&amp;</code></td><td>Bitwise AND</td><td><code>and</code></td></tr>
+<tr><td><code>|</code></td><td>Bitwise OR</td><td><code>or</code></td></tr>
+<tr><td><code>^</code></td><td>Bitwise XOR</td><td><code>xor</code></td></tr>
+</tbody></table>
+<h2>How It Works</h2>
+<h3>Simple Operations</h3>
+<p>For <code>+</code>, <code>-</code>, <code>*</code>, the transpiler generates:</p>
+<pre><code class="language-rust">result = a + b
+</code></pre>
+<pre><code class="language-asm">mov <span class="reg">rax</span>, a
+add <span class="reg">rax</span>, b
+mov result, <span class="reg">rax</span>
+</code></pre>
+<h3>Division and Modulo</h3>
+<p>Division and modulo use the <code>idiv</code> instruction, which divides <code>rdx:rax</code> by the operand:</p>
+<pre><code class="language-rust">result = n / <span class="num">3</span>
+</code></pre>
+<pre><code class="language-asm">mov <span class="reg">rax</span>, n
+xor <span class="reg">rdx</span>, <span class="reg">rdx</span>       ; clear <span class="reg">rdx</span> (upper half of dividend)
+mov <span class="reg">rcx</span>, <span class="num">3</span>
+idiv <span class="reg">rcx</span>            ; <span class="reg">rax</span> = quotient, <span class="reg">rdx</span> = remainder
+mov result, <span class="reg">rax</span>
+</code></pre>
+<p>For modulo (<code>%</code>), the remainder is taken from <code>rdx</code> instead:</p>
+<pre><code class="language-rust">result = n % <span class="num">5</span>
+</code></pre>
+<pre><code class="language-asm">mov <span class="reg">rax</span>, n
+xor <span class="reg">rdx</span>, <span class="reg">rdx</span>
+mov <span class="reg">rcx</span>, <span class="num">5</span>
+idiv <span class="reg">rcx</span>
+mov result, <span class="reg">rdx</span>    ; remainder
+</code></pre>
+<h3>Bitwise and Shift Operations</h3>
+<pre><code class="language-rust">flags = value <span class="op">&amp;</span> <span class="num">0xFF</span>
+shifted = x &lt;&lt; <span class="num">4</span>
+mixed = a ^ b
+</code></pre>
+<pre><code class="language-asm">mov <span class="reg">rax</span>, value
+and <span class="reg">rax</span>, <span class="num">0xFF</span>
+mov flags, <span class="reg">rax</span>
+
+mov <span class="reg">rax</span>, x
+shl <span class="reg">rax</span>, <span class="num">4</span>
+mov shifted, <span class="reg">rax</span>
+
+mov <span class="reg">rax</span>, a
+xor <span class="reg">rax</span>, b
+mov mixed, <span class="reg">rax</span>
+</code></pre>
+<h2>Usage in Control Flow</h2>
+<p>Expressions work directly in conditions and loop bodies:</p>
+<pre><code class="language-rust"><span class="kw">for</span> i in <span class="num">1</span>..<span class="num">101</span> {
+    <span class="kw">if</span> i % <span class="num">15</span> == <span class="num">0</span> {
+        <span class="cmt">// FizzBuzz</span>
+    } <span class="kw">else</span> <span class="kw">if</span> i % <span class="num">3</span> == <span class="num">0</span> {
+        <span class="cmt">// Fizz</span>
+    } <span class="kw">else</span> <span class="kw">if</span> i % <span class="num">5</span> == <span class="num">0</span> {
+        <span class="cmt">// Buzz</span>
+    }
+}
+</code></pre>
+<pre><code class="language-rust"><span class="kw">loop</span> {
+    counter = counter + <span class="num">1</span>
+    <span class="kw">if</span> counter &gt;= <span class="num">100</span> {
+        <span class="kw">break</span>
+    }
+}
+</code></pre>
+<blockquote>
+<p><strong>ℹ Note</strong>: Expressions are currently limited to two operands (e.g., <code>a + b</code>). Chained expressions like <code>a + b + c</code> require multiple lines. Parenthesized subexpressions are not yet supported.</p>
+</blockquote>
+
+</article>
+<div class="page-nav">
+<a href="guide-control-flow.html" class="prev">← Control Flow</a><a href="reference-registers.html" class="next">Register Map →</a>
+</div>
+</main>
+</body>
+</html>

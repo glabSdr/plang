@@ -10,14 +10,15 @@ import java.util.Set;
 public class PlangLexer extends LexerBase {
 
     private static final Set<String> KEYWORDS = Set.of(
-            "fn", "let", "struct", "use", "if", "else", "loop", "while", "for",
+            "fn", "let", "struct", "use", "if", "else", "loop", "while", "for", "in",
             "return", "match", "pub", "mut", "const", "static", "break", "continue",
-            "entry", "end", "struc", "namespace", "main", "true", "false"
+            "entry", "end", "struc", "namespace", "main", "true", "false",
+            "impl", "self", "Self"
     );
 
     private static final Set<String> TYPES = Set.of(
             "u8", "u16", "u32", "u64", "i8", "i16", "i32", "i64",
-            "String", "bool", "usize", "isize", "f32", "f64",
+            "str", "String", "bool", "usize", "isize", "f32", "f64",
             "db", "dw", "dd", "dq", "rb", "rw", "rd", "rq"
     );
 
@@ -180,7 +181,7 @@ public class PlangLexer extends LexerBase {
                     || two.equals("==") || two.equals("!=") || two.equals("<=")
                     || two.equals(">=") || two.equals("<<") || two.equals(">>")
                     || two.equals("+=") || two.equals("-=") || two.equals("*=")
-                    || two.equals("/=")) {
+                    || two.equals("/=") || two.equals("..")) {
                 tokenEnd = tokenStart + 2;
                 tokenType = PlangTokenTypes.OPERATOR;
                 return;

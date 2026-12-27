@@ -20,6 +20,8 @@
 <a href="guide-syscalls.html">System Calls</a>
 <a href="guide-structs.html">Structs</a>
 <a href="guide-pointers.html">Pointers</a>
+<a href="guide-control-flow.html">Control Flow</a>
+<a href="guide-expressions.html">Inline Expressions</a>
 <div class="nav-sep">Reference</div>
 <a href="reference-registers.html">Register Map</a>
 <a href="reference-types.html">Type System</a>
@@ -73,6 +75,35 @@ _start:
 }
 </code></pre>
 <p>Here <code>fd</code> → <code>r0</code> (rdi), <code>buf</code> → <code>r1</code> (rsi), <code>len</code> → <code>ret1</code> (rdx). Every reference to <code>fd</code>, <code>buf</code>, or <code>len</code> inside the function is replaced with the mapped register name.</p>
+<h3>Argument Preservation (Callee-Saved Registers)</h3>
+<p>Function arguments arrive in caller-saved registers (<code>rdi</code>, <code>rsi</code>, <code>rdx</code>, etc.), which can be overwritten by syscalls and nested function calls. To prevent this, the transpiler automatically copies arguments into callee-saved registers (<code>rbx</code>, <code>rbp</code>, <code>r12</code>–<code>r15</code>) at function entry:</p>
+<pre><code class="language-rust"><span class="kw">fn</span> greet (msg: <span class="op">&amp;</span>str, len: <span class="typ">i64</span>) {
+    <span class="mac">os.write</span>(<span class="num">1</span>, msg, len)
+    <span class="kw">return</span>
+}
+</code></pre>
+<pre><code class="language-asm">greet:
+    push <span class="reg">rbx</span>
+    push <span class="reg">rbp</span>
+    mov <span class="reg">rbx</span>, <span class="reg">rdi</span>           ; msg preserved in <span class="reg">rbx</span>
+    mov <span class="reg">rbp</span>, <span class="reg">rsi</span>           ; len preserved in <span class="reg">rbp</span>
+    mov <span class="reg">rax</span>, <span class="num">1</span>
+    mov <span class="reg">rdi</span>, <span class="num">1</span>
+    mov <span class="reg">rsi</span>, <span class="reg">rbx</span>           ; msg from callee-saved
+    mov <span class="reg">rdx</span>, <span class="reg">rbp</span>           ; len from callee-saved
+    syscall
+    pop <span class="reg">rbp</span>
+    pop <span class="reg">rbx</span>
+    ret
+</code></pre>
+<p>This ensures that argument values survive any syscalls or nested function calls within the function body. The <code>main</code> function (<code>_start</code>) is excluded from this — it doesn't need preservation since it never returns.</p>
+<h3>Automatic Return</h3>
+<p>Non-main functions automatically get a <code>ret</code> instruction at the end if one is not already present. This prevents execution from "falling through" into the next function:</p>
+<pre><code class="language-rust"><span class="kw">fn</span> hello () {
+    <span class="mac">os.write</span>(<span class="num">1</span>, <span class="op">&amp;</span>msg, msg_len)
+}
+</code></pre>
+<p>The transpiler inserts <code>ret</code> after the function body, so you don't need an explicit <code>return</code> statement (though you can still use one).</p>
 <h2>Calling Functions</h2>
 <p>Call a function with parentheses:</p>
 <pre><code class="language-rust"><span class="cmt">// No arguments</span>
@@ -89,6 +120,18 @@ mov <span class="reg">rsi</span>, msg
 mov <span class="reg">rdx</span>, msg_len
 call print
 </code></pre>
+<h2>Struct Methods</h2>
+<p>Structs can have methods defined in <code>impl</code> blocks. Methods are syntactic sugar over regular functions — the transpiler generates a function with a mangled name (<code>StructName_methodName</code>) and an implicit <code>&amp;StructName</code> first parameter for <code>self</code>:</p>
+<pre><code class="language-rust">impl <span class="typ">Point</span> {
+    <span class="kw">fn</span> <span class="fn-name">get_x</span>() {
+        <span class="kw">return</span> self.x
+    }
+}
+
+<span class="cmt">// Calling:</span>
+<span class="kw">let</span> v = p.<span class="fn-name">get_x</span>()
+</code></pre>
+<p>The call <code>p.get_x()</code> becomes <code>Point_get_x(&amp;p)</code> in the generated assembly. See the <a href="guide-structs#methods-impl-blocks.html">Structs guide</a> for full details on <code>impl</code> blocks, constructors, and method dispatch.</p>
 <h2>Struct Reference Parameters</h2>
 <p>Functions can accept struct references using <code>&amp;StructName</code> syntax. Inside the function body, struct field names are available directly — no dot notation required:</p>
 <pre><code class="language-rust"><span class="kw">fn</span> print (fd: <span class="typ">i64</span>, hs: <span class="op">&amp;</span><span class="typ">HelloStruct</span>) {

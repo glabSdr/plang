@@ -20,6 +20,8 @@
 <a href="guide-syscalls.html">System Calls</a>
 <a href="guide-structs.html" class="active">Structs</a>
 <a href="guide-pointers.html">Pointers</a>
+<a href="guide-control-flow.html">Control Flow</a>
+<a href="guide-expressions.html">Inline Expressions</a>
 <div class="nav-sep">Reference</div>
 <a href="reference-registers.html">Register Map</a>
 <a href="reference-types.html">Type System</a>
@@ -45,6 +47,7 @@
 <tr><td><code>i32</code>, <code>u32</code></td><td><code>dd</code></td><td>4</td></tr>
 <tr><td><code>i64</code>, <code>u64</code></td><td><code>dq</code></td><td>8</td></tr>
 <tr><td><code>&amp;str</code></td><td><code>dq</code></td><td>8 (pointer)</td></tr>
+<tr><td><code>[u8; N]</code></td><td><code>db N dup ?</code></td><td>N</td></tr>
 </tbody></table>
 <p>Strings in structs are always stored <strong>by reference</strong> (<code>&amp;str</code> becomes a pointer — <code>dq</code>).</p>
 <h2>Generated Assembly</h2>
@@ -105,6 +108,24 @@ hs <span class="typ">HelloStruct</span>
 mov qword [hs.num_field], __msg_len
 mov qword [hs.string_field], msg
 </code></pre>
+<h2>Static Buffer Fields</h2>
+<p>Structs can contain fixed-size byte buffers using the <code>[u8; N]</code> syntax:</p>
+<pre><code class="language-rust"><span class="kw">struct</span> <span class="typ">Packet</span> {
+    data: [<span class="typ">u8</span>; <span class="num">512</span>]
+    size: <span class="typ">u64</span>
+}
+</code></pre>
+<p>Transpiles to:</p>
+<pre><code class="language-asm"><span class="kw">struc</span> <span class="typ">Packet</span>
+    label .
+    .data db <span class="num">512</span> dup ?
+    .size dq ?
+<span class="kw">end</span> <span class="kw">struc</span>
+</code></pre>
+<p>Buffer fields are always uninitialized (<code>dup ?</code>) within the struct definition — values are written at runtime.</p>
+<blockquote>
+<p><strong>ℹ Note</strong>: The <code>[u8; N]</code> type is the only array type currently supported. See the <a href="guide-variables.html">Variables</a> guide for standalone buffer declarations.</p>
+</blockquote>
 <h2>Struct References in Functions</h2>
 <p>Functions can accept struct references as parameters using <code>&amp;StructName</code> syntax. Inside the function body, you can access struct fields by their bare names — no dot notation needed:</p>
 <pre><code class="language-rust"><span class="kw">fn</span> print (fd: <span class="typ">i64</span>, hs: <span class="op">&amp;</span><span class="typ">HelloStruct</span>) {
@@ -112,21 +133,142 @@ mov qword [hs.string_field], msg
     <span class="kw">return</span>
 }
 </code></pre>
-<p>The transpiler automatically replaces bare field names with memory accesses relative to the register holding the struct pointer:</p>
+<p>The transpiler automatically replaces bare field names with memory accesses relative to the callee-saved register holding the struct pointer:</p>
 <pre><code class="language-asm">print:
-    ; hs is in <span class="reg">rsi</span> (<span class="num">2nd</span> arg register)
-    ; string_field → [<span class="reg">rsi</span> + <span class="num">8</span>]  (offset <span class="num">8</span>: after num_field's <span class="num">8</span> bytes)
-    ; num_field    → [<span class="reg">rsi</span> + <span class="num">0</span>]  (offset <span class="num">0</span>: first field)
+    push <span class="reg">rbx</span>
+    push <span class="reg">rbp</span>
+    mov <span class="reg">rbx</span>, <span class="reg">rdi</span>           ; fd preserved in <span class="reg">rbx</span>
+    mov <span class="reg">rbp</span>, <span class="reg">rsi</span>           ; hs preserved in <span class="reg">rbp</span>
     mov <span class="reg">rax</span>, <span class="num">1</span>
-    mov <span class="reg">rdi</span>, <span class="reg">rdi</span>
-    mov <span class="reg">rsi</span>, [<span class="reg">rsi</span> + <span class="num">8</span>]
-    mov <span class="reg">rdx</span>, [<span class="reg">rsi</span> + <span class="num">0</span>]
+    mov <span class="reg">rdi</span>, <span class="reg">rbx</span>
+    mov <span class="reg">rsi</span>, [<span class="reg">rbp</span> + <span class="num">8</span>]     ; string_field (offset <span class="num">8</span>)
+    mov <span class="reg">rdx</span>, [<span class="reg">rbp</span>]         ; num_field (offset <span class="num">0</span>)
     syscall
+    pop <span class="reg">rbp</span>
+    pop <span class="reg">rbx</span>
     ret
 </code></pre>
 <blockquote>
-<p><strong>ℹ Note</strong>: Field offsets are calculated automatically based on field sizes. The transpiler also reorders <code>mov</code> instructions when necessary to prevent register clobbering — for example, if <code>rsi</code> is both the struct pointer source and a syscall argument destination.</p>
+<p><strong>ℹ Note</strong>: Field offsets are calculated automatically based on field sizes. The transpiler also reorders <code>mov</code> instructions when necessary to prevent register clobbering. Arguments are preserved in callee-saved registers (<code>rbx</code>, <code>rbp</code>, <code>r12</code>–<code>r15</code>) so struct field accesses remain valid across syscalls and function calls.</p>
 </blockquote>
+<h2>Methods (impl blocks)</h2>
+<p>Plang supports struct methods through <code>impl</code> blocks, following Rust-like syntax. Methods are functions bound to a specific struct that have implicit access to the instance's fields via the <code>self</code> keyword.</p>
+<h3>Defining Methods</h3>
+<pre><code class="language-rust"><span class="kw">struct</span> <span class="typ">Point</span> {
+    x: <span class="typ">i64</span>
+    y: <span class="typ">i64</span>
+}
+
+impl <span class="typ">Point</span> {
+    <span class="kw">fn</span> <span class="fn-name">get_x</span>() {
+        <span class="kw">return</span> self.x
+    }
+
+    <span class="kw">fn</span> <span class="fn-name">set_x</span>(val: <span class="typ">i64</span>) {
+        self.x = val
+    }
+
+    <span class="kw">fn</span> <span class="fn-name">new</span>() {
+        <span class="typ">Point</span> {
+            x: <span class="num">10</span>
+            y: <span class="num">20</span>
+        }
+    }
+}
+</code></pre>
+<p>Each method inside an <code>impl</code> block has an implicit <code>self</code> parameter — a reference to the struct instance the method is called on. You access fields with <code>self.field_name</code>.</p>
+<h3>Calling Methods</h3>
+<p>Use dot notation on a struct instance:</p>
+<pre><code class="language-rust"><span class="kw">let</span> p = <span class="typ">Point</span>.<span class="fn-name">new</span>()
+
+<span class="kw">fn</span> <span class="fn-name">main</span>() {
+    p.<span class="fn-name">set_x</span>(<span class="num">42</span>)
+    <span class="kw">let</span> v = p.<span class="fn-name">get_x</span>()
+    <span class="mac">os.exit</span>(v)
+}
+</code></pre>
+<p>The transpiler transforms method calls into regular function calls with the instance address as the first argument:</p>
+<pre><code class="language-asm">; p.<span class="fn-name">set_x</span>(<span class="num">42</span>) becomes:
+mov <span class="reg">rdi</span>, p          ; <span class="op">&amp;</span>self (address of p)
+mov <span class="reg">rsi</span>, <span class="num">42</span>         ; val
+call <span class="typ">Point_set_x</span>
+</code></pre>
+<h3>Constructor: <code>new()</code></h3>
+<p>The <code>new()</code> method is a special <strong>constructor</strong> — it is pure syntactic sugar over struct initialization. A constructor must contain only a struct literal and cannot have arbitrary code:</p>
+<pre><code class="language-rust">impl <span class="typ">Point</span> {
+    <span class="kw">fn</span> <span class="fn-name">new</span>() {
+        <span class="typ">Point</span> {
+            x: <span class="num">10</span>
+            y: <span class="num">20</span>
+        }
+    }
+}
+</code></pre>
+<p>Using the constructor:</p>
+<pre><code class="language-rust"><span class="kw">let</span> p = <span class="typ">Point</span>.<span class="fn-name">new</span>()
+</code></pre>
+<p>This is equivalent to writing:</p>
+<pre><code class="language-rust"><span class="kw">let</span> p: <span class="typ">Point</span> {
+    x: <span class="num">10</span>
+    y: <span class="num">20</span>
+}
+</code></pre>
+<p>Both produce identical assembly output:</p>
+<pre><code class="language-asm">p.x dq <span class="num">10</span>
+p.y dq <span class="num">20</span>
+</code></pre>
+<blockquote>
+<p><strong>ℹ Note</strong>: You can use <code>Self { ... }</code> instead of <code>StructName { ... }</code> inside the constructor body — they are equivalent.</p>
+</blockquote>
+<blockquote>
+<p><strong>⚠ Warning</strong>: The <code>new()</code> method <strong>must</strong> return a struct literal. It cannot contain arbitrary logic, function calls, or conditional code. It is strictly a shorthand for field initialization.</p>
+</blockquote>
+<h3>How Methods Work Internally</h3>
+<p>Methods are transpiled into regular functions with <strong>name mangling</strong>: <code>StructName_methodName</code>. The <code>self</code> keyword becomes an implicit <code>&amp;StructName</code> first parameter. For example:</p>
+<pre><code class="language-rust">impl <span class="typ">Point</span> {
+    <span class="kw">fn</span> <span class="fn-name">set_x</span>(val: <span class="typ">i64</span>) {
+        self.x = val
+    }
+}
+</code></pre>
+<p>Is equivalent to:</p>
+<pre><code class="language-rust"><span class="kw">fn</span> <span class="fn-name">Point_set_x</span>(self: <span class="op">&amp;</span><span class="typ">Point</span>, val: <span class="typ">i64</span>) {
+    x = val
+}
+</code></pre>
+<p>The generated assembly for the method body uses callee-saved registers to preserve the struct pointer (<code>self</code>) and arguments:</p>
+<pre><code class="language-asm"><span class="typ">Point_set_x</span>:
+    push <span class="reg">rbx</span>
+    push <span class="reg">rbp</span>
+    mov <span class="reg">rbx</span>, <span class="reg">rdi</span>        ; self → <span class="reg">rbx</span> (callee-saved)
+    mov <span class="reg">rbp</span>, <span class="reg">rsi</span>        ; val → <span class="reg">rbp</span> (callee-saved)
+    mov [<span class="reg">rbx</span>], <span class="reg">rbp</span>      ; self.x = val (x at offset <span class="num">0</span>)
+.<span class="typ">Point_set_x_epilogue</span>:
+    pop <span class="reg">rbp</span>
+    pop <span class="reg">rbx</span>
+    ret
+</code></pre>
+<p>A getter method:</p>
+<pre><code class="language-asm"><span class="typ">Point_get_x</span>:
+    push <span class="reg">rbx</span>
+    mov <span class="reg">rbx</span>, <span class="reg">rdi</span>        ; self → <span class="reg">rbx</span>
+    mov <span class="reg">rax</span>, [<span class="reg">rbx</span>]      ; <span class="kw">return</span> self.x
+    jmp .<span class="typ">Point_get_x_epilogue</span>
+.<span class="typ">Point_get_x_epilogue</span>:
+    pop <span class="reg">rbx</span>
+    ret
+</code></pre>
+<blockquote>
+<p><strong>ℹ Note</strong>: The built-in <code>.len()</code> method on strings is not affected by <code>impl</code> blocks — it always produces a compile-time constant and is never treated as a struct method.</p>
+</blockquote>
+<h3>Method Return Values</h3>
+<p>Methods that return a value store it in <code>rax</code>, just like regular functions. You can capture the result with <code>let</code>:</p>
+<pre><code class="language-rust"><span class="kw">let</span> v = p.<span class="fn-name">get_x</span>()
+</code></pre>
+<pre><code class="language-asm">mov <span class="reg">rdi</span>, p
+call <span class="typ">Point_get_x</span>
+mov <span class="reg">r8</span>, <span class="reg">rax</span>          ; v stored in local register
+</code></pre>
 <h2>Output Order</h2>
 <p>Struct definitions are placed in the assembly output between the <code>format</code> line and the data segment:</p>
 <pre><code class="language-asm">include 'format.inc'
@@ -147,28 +289,38 @@ segment readable executable
 <h2>Full Example</h2>
 <pre><code class="language-rust"><span class="kw">use</span> 'format.inc'
 
-<span class="kw">struct</span> <span class="typ">HelloStruct</span> {
-    num_field: <span class="typ">i64</span>
-    string_field: <span class="op">&amp;</span>str
+<span class="kw">struct</span> <span class="typ">Point</span> {
+    x: <span class="typ">i64</span>
+    y: <span class="typ">i64</span>
 }
 
-<span class="kw">fn</span> main () {
-    <span class="kw">let</span> msg: str = <span class="str">&quot;Hello, World!&quot;</span>
-    <span class="kw">let</span> hs: <span class="typ">HelloStruct</span> {
-        num_field: msg.<span class="fn-name">len</span>()
-        string_field: <span class="op">&amp;</span>msg
+impl <span class="typ">Point</span> {
+    <span class="kw">fn</span> <span class="fn-name">get_x</span>() {
+        <span class="kw">return</span> self.x
     }
 
-    <span class="fn-name">print</span>(<span class="num">1</span>, <span class="op">&amp;</span>hs)
-    <span class="mac">os.exit</span>(<span class="num">0</span>)
+    <span class="kw">fn</span> <span class="fn-name">set_x</span>(val: <span class="typ">i64</span>) {
+        self.x = val
+    }
+
+    <span class="kw">fn</span> <span class="fn-name">new</span>() {
+        <span class="typ">Point</span> {
+            x: <span class="num">0</span>
+            y: <span class="num">0</span>
+        }
+    }
 }
 
-<span class="kw">fn</span> print (fd: <span class="typ">i64</span>, hs: <span class="op">&amp;</span><span class="typ">HelloStruct</span>) {
-    <span class="mac">os.write</span>(fd, string_field, num_field)
-    <span class="kw">return</span>
+<span class="kw">let</span> p = <span class="typ">Point</span>.<span class="fn-name">new</span>()
+
+<span class="kw">fn</span> main () {
+    p.<span class="fn-name">set_x</span>(<span class="num">42</span>)
+    <span class="kw">let</span> result = p.<span class="fn-name">get_x</span>()
+
+    <span class="mac">os.exit</span>(result)
 }
 </code></pre>
-<p>This program defines a struct with a string pointer and its length, initializes it from <code>msg</code>, then passes a reference to <code>print</code> which accesses the fields directly by name.</p>
+<p>This program defines a <code>Point</code> struct with methods, creates an instance via the constructor, sets <code>x</code> to 42, reads it back, and exits with that value as the exit code.</p>
 
 </article>
 <div class="page-nav">

@@ -6,6 +6,8 @@
     "registers",
     "syscalls",
     "structs",
-    "pointers"
+    "pointers",
+    "control-flow",
+    "expressions"
   ]
 }

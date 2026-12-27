@@ -17,7 +17,7 @@ let name: type = value
 
 | Plang Type | fasmg Directive | Size | Description |
 |------------|-----------------|------|-------------|
-| `str` | `db` + CR/LF | varies | String with automatic line ending |
+| `str` | `db` | varies | String data (supports escape sequences) |
 | `i8` | `db` | 1 byte | Signed 8-bit integer |
 | `u8` | `db` | 1 byte | Unsigned 8-bit integer |
 | `i16` | `dw` | 2 bytes | Signed 16-bit integer |
@@ -41,7 +41,7 @@ Transpiles to:
 
 ```asm
 segment readable writeable
-msg db 'Hello', 13, 10
+msg db 'Hello'
 count dq 42
 flag db 1
 ```
@@ -70,7 +70,7 @@ fn main () {
 ```
 
 Generates:
-- `msg db 'Hi', 13, 10` in the data segment
+- `msg db 'Hi'` in the data segment
 - `mov r8, msg` in the code (pointer in register `l1`)
 
 ## The `.len()` Method
@@ -88,6 +88,93 @@ This emits `msg_len = $ - msg` — a fasmg compile-time constant. No register is
 `.len()` works both in global scope and inside functions. It always produces a compile-time constant, never a runtime calculation.
 </Callout>
 
+## String Escape Sequences
+
+Plang supports standard escape sequences in string literals. They are converted to raw byte values in the fasmg output:
+
+| Escape | Byte Value | Description |
+|--------|-----------|-------------|
+| `\n` | 10 | Newline (LF) |
+| `\t` | 9 | Horizontal tab |
+| `\r` | 13 | Carriage return |
+| `\0` | 0 | Null byte |
+| `\\` | 92 | Literal backslash |
+
+### Example
+
+```rust
+let greeting: str = "Hello, World!\n"
+```
+
+Transpiles to:
+
+```asm
+greeting db 'Hello, World!', 10
+```
+
+The string is split at each escape sequence, with the escape replaced by its byte value as a separate fasmg data element.
+
+### Multiple Escapes
+
+```rust
+let line: str = "Name:\tAlice\n"
+```
+
+```asm
+line db 'Name:', 9, 'Alice', 10
+```
+
 ## String Quoting
 
 Plang source uses double quotes (`"Hello"`), which are automatically converted to single quotes (`'Hello'`) in the fasmg output, as fasmg requires.
+
+## Static Buffers
+
+Plang supports fixed-size byte buffers using the `[u8; N]` syntax, where `N` is a compile-time constant:
+
+```rust
+let my_buf: [u8; 1024] = [0: 1024]
+```
+
+This creates a buffer of 1024 bytes, initialized to zero. The syntax `[value: count]` fills the buffer with `count` copies of `value`.
+
+### Generated Assembly
+
+```rust
+let my_buf: [u8; 1024] = [0: 1024]
+```
+
+Transpiles to:
+
+```asm
+my_buf db 1024 dup 0
+```
+
+### Uninitialized Buffers
+
+You can declare a buffer without initialization:
+
+```rust
+let raw: [u8; 256]
+```
+
+```asm
+raw db 256 dup ?
+```
+
+<Callout type="info">
+Static buffers can also be used as struct fields. See [Structs](/docs/guide/structs#static-buffer-fields) for details.
+</Callout>
+
+## Trailing Commas in Struct Fields
+
+Struct field type declarations accept an optional trailing comma for Rust-style syntax:
+
+```rust
+struct Point {
+    x: i64,
+    y: i64,
+}
+```
+
+Both `x: i64` and `x: i64,` are valid — the trailing comma is stripped during parsing.

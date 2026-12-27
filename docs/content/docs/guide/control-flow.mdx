@@ -1,0 +1,239 @@
+---
+title: Control Flow
+description: Loops, conditionals, and pattern matching in Plang
+---
+
+# Control Flow
+
+Plang supports Rust-like control flow constructs that compile to labels and conditional jumps.
+
+## If / Else
+
+Conditional execution uses `if`, `else if`, and `else`:
+
+```rust
+if x == 0 {
+    os.write(1, &zero_msg, zero_len)
+} else if x > 10 {
+    os.write(1, &big_msg, big_len)
+} else {
+    os.write(1, &other_msg, other_len)
+}
+```
+
+### Comparison Operators
+
+| Operator | Meaning | Jump (inverse) |
+|----------|---------|----------------|
+| `==` | Equal | `jne` |
+| `!=` | Not equal | `je` |
+| `<` | Less than | `jge` |
+| `>` | Greater than | `jle` |
+| `<=` | Less or equal | `jg` |
+| `>=` | Greater or equal | `jl` |
+
+The transpiler uses the **inverse** jump to skip the block when the condition is false. For example, `if x == 0` generates `cmp ...; jne skip_label`.
+
+### Generated Assembly
+
+```rust
+if x == 10 {
+    // body
+}
+```
+
+```asm
+    cmp r8, 10
+    jne __if_end_0
+    ; body
+__if_end_0:
+```
+
+With `else`:
+
+```rust
+if x > 5 {
+    // true branch
+} else {
+    // false branch
+}
+```
+
+```asm
+    cmp r8, 5
+    jle __else_0
+    ; true branch
+    jmp __if_end_0
+__else_0:
+    ; false branch
+__if_end_0:
+```
+
+## Loop
+
+An infinite loop that runs until explicitly broken:
+
+```rust
+loop {
+    // body
+    if condition == 1 {
+        break
+    }
+}
+```
+
+### Generated Assembly
+
+```asm
+__loop_0:
+    ; body
+    cmp ..., 1
+    jne __skip
+    jmp __loop_end_0
+__skip:
+    jmp __loop_0
+__loop_end_0:
+```
+
+### Break and Continue
+
+- `break` — exits the innermost loop (`jmp __loop_end_N`)
+- `continue` — jumps to the top of the innermost loop (`jmp __loop_N`)
+
+```rust
+loop {
+    if counter > 100 {
+        break
+    }
+    if counter % 2 == 0 {
+        continue
+    }
+    // process odd numbers only
+}
+```
+
+## For Loop
+
+Range-based for loops iterate a counter through a range:
+
+```rust
+for i in 1..11 {
+    // i goes from 1 to 10
+}
+```
+
+### Range Syntax
+
+| Syntax | Meaning | End Condition |
+|--------|---------|---------------|
+| `a..b` | Exclusive end | `i < b` |
+| `a..=b` | Inclusive end | `i <= b` |
+
+```rust
+// Exclusive: 0, 1, 2, 3, 4
+for i in 0..5 {
+    // ...
+}
+
+// Inclusive: 0, 1, 2, 3, 4, 5
+for i in 0..=5 {
+    // ...
+}
+```
+
+### Generated Assembly
+
+```rust
+for i in 1..11 {
+    // body using i
+}
+```
+
+```asm
+    mov r8, 1              ; i = start
+__for_0:
+    cmp r8, 11             ; i < end?
+    jge __for_end_0        ; exit if done
+    ; body (i is in r8)
+    inc r8                 ; i++
+    jmp __for_0            ; next iteration
+__for_end_0:
+```
+
+The loop variable `i` is allocated to a local variable register. `break` and `continue` work inside for loops too.
+
+## Match
+
+Pattern matching compares a value against multiple arms:
+
+```rust
+match value {
+    1 => {
+        // handle 1
+    }
+    2 => {
+        // handle 2
+    }
+    3 => {
+        // handle 3
+    }
+    _ => {
+        // default case
+    }
+}
+```
+
+### Generated Assembly
+
+Each arm compiles to a `cmp` + `je` (jump-if-equal):
+
+```asm
+    cmp r8, 1
+    je __match_arm_0_0
+    cmp r8, 2
+    je __match_arm_0_1
+    cmp r8, 3
+    je __match_arm_0_2
+    jmp __match_default_0     ; _ => fallthrough
+__match_arm_0_0:
+    ; handle 1
+    jmp __match_end_0
+__match_arm_0_1:
+    ; handle 2
+    jmp __match_end_0
+__match_arm_0_2:
+    ; handle 3
+    jmp __match_end_0
+__match_default_0:
+    ; default case
+__match_end_0:
+```
+
+### Wildcard
+
+The `_ =>` arm is the default fallback. If no arm matches and there is no wildcard, execution falls through to the code after the match.
+
+## Nesting
+
+Control flow constructs can be nested freely:
+
+```rust
+for i in 1..101 {
+    match i % 3 {
+        0 => {
+            if i % 5 == 0 {
+                os.write(1, &fizzbuzz, fizzbuzz_len)
+            } else {
+                os.write(1, &fizz, fizz_len)
+            }
+        }
+        _ => {
+            if i % 5 == 0 {
+                os.write(1, &buzz, buzz_len)
+            }
+        }
+    }
+}
+```
+
+Each construct tracks its own label counter, so nested labels never collide.
