@@ -1,0 +1,12 @@
+#!/bin/bash
+set -e
+
+DIR="$( dirname -- "$( readlink -f -- "$0" )" )"
+SRC="$1"
+BASE="${SRC%.p}"
+
+cargo build --manifest-path "$DIR/plang/Cargo.toml"
+cp "$DIR/plang/target/debug/plang" "$DIR/plang/plang"
+"$DIR/plang/plang" "$SRC"
+
+INCLUDE="$DIR/plang/include;$INCLUDE" "$DIR/plang/fasmg.x64" -e100 -i"include 'fasm2.inc'" "$BASE.asm" "$BASE.out"

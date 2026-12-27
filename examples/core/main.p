@@ -1,6 +1,6 @@
-use "../../core/print.p"
-use "../../core/finish.p"
-use "../../core/membox.p"
+use "./plang/core/print.p"
+use "./plang/core/finish.p"
+use "./plang/core/membox.p"
 
 define MEMBOX_SIZE 10
 
