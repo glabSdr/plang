@@ -7,7 +7,7 @@
 use std::collections::HashMap;
 
 use crate::structs::definitions::StructDef;
-use crate::text::is_ident;
+use crate::text::{is_ident, split_comment};
 
 /// A method defined inside an `impl` block.
 #[derive(Clone, Debug)]
@@ -16,8 +16,6 @@ pub struct MethodDef {
     pub args: Vec<(String, String)>,  // explicit args (not including self)
     pub body: Vec<String>,
     pub is_constructor: bool,
-    /// For `new()` constructor: the struct literal fields parsed from body.
-    pub constructor_fields: Vec<(String, String)>, // (field_name, value)
 }
 
 /// An `impl` block with methods for a struct.
@@ -117,95 +115,12 @@ pub fn parse_impl_blocks(source: &str) -> (Vec<ImplBlock>, String) {
                                     }
 
                                     let is_constructor = method_name == "new";
-                                    let mut constructor_fields = Vec::new();
-
-                                    if is_constructor {
-                                        // Parse the struct literal from body.
-                                        // Supports:
-                                        //   Multi-line: `StructName {` then `field: value` lines, then `}`
-                                        //   Single-line: `StructName { field: value, field2: value2 }`
-                                        let mut parsing_literal = false;
-                                        for bline in &body {
-                                            let bt = bline.trim();
-                                            if !parsing_literal {
-                                                // Check single-line: `StructName { ... }` or `Self { ... }`
-                                                if (bt.starts_with(&struct_name) || bt.starts_with("Self"))
-                                                    && bt.contains('{')
-                                                    && bt.ends_with('}')
-                                                {
-                                                    // Single-line struct literal: `Point { x: 10  y: 20 }`
-                                                    let brace_start = bt.find('{').unwrap();
-                                                    let inner = bt[brace_start + 1..bt.len() - 1].trim();
-                                                    // Split by field: each `name: value` pair.
-                                                    // Use regex-like scan: find `word:` patterns.
-                                                    let mut fields_str = inner.to_string();
-                                                    // Remove trailing/leading commas.
-                                                    fields_str = fields_str.trim_matches(',').trim().to_string();
-                                                    // Split on whitespace or comma, then re-join as `field: value` pairs.
-                                                    // Approach: find all `ident: value` by scanning for `:`.
-                                                    let parts: Vec<&str> = inner.split_whitespace().collect();
-                                                    let mut pi = 0;
-                                                    while pi < parts.len() {
-                                                        let part = parts[pi].trim_end_matches(',');
-                                                        if part.ends_with(':') {
-                                                            // `field:` followed by value
-                                                            let fname = part[..part.len()-1].to_string();
-                                                            if pi + 1 < parts.len() {
-                                                                let fval = parts[pi + 1].trim_end_matches(',').to_string();
-                                                                if !fname.is_empty() && !fval.is_empty() {
-                                                                    constructor_fields.push((fname, fval));
-                                                                }
-                                                                pi += 2;
-                                                            } else {
-                                                                pi += 1;
-                                                            }
-                                                        } else if let Some(colon) = part.find(':') {
-                                                            // `field:value` without space
-                                                            let fname = part[..colon].to_string();
-                                                            let fval = part[colon + 1..].trim_end_matches(',').to_string();
-                                                            if !fname.is_empty() && !fval.is_empty() {
-                                                                constructor_fields.push((fname, fval));
-                                                            }
-                                                            pi += 1;
-                                                        } else {
-                                                            pi += 1;
-                                                        }
-                                                    }
-                                                    break;
-                                                }
-
-                                                // Multi-line: `StructName {` or `Self {`
-                                                if (bt.starts_with(&struct_name) || bt.starts_with("Self"))
-                                                    && bt.ends_with('{')
-                                                {
-                                                    parsing_literal = true;
-                                                    continue;
-                                                }
-                                                // Other line: skip
-                                            } else {
-                                                if bt == "}" { break; }
-                                                // Parse `field: value` or `field: value,`
-                                                if let Some(colon) = bt.find(':') {
-                                                    let fname = bt[..colon].trim().to_string();
-                                                    let fval = bt[colon + 1..]
-                                                        .trim()
-                                                        .trim_end_matches(',')
-                                                        .trim()
-                                                        .to_string();
-                                                    if !fname.is_empty() && !fval.is_empty() {
-                                                        constructor_fields.push((fname, fval));
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
 
                                     methods.push(MethodDef {
                                         name: method_name,
                                         args,
                                         body,
                                         is_constructor,
-                                        constructor_fields,
                                     });
                                     continue;
                                 }
@@ -233,7 +148,7 @@ pub fn parse_impl_blocks(source: &str) -> (Vec<ImplBlock>, String) {
     (blocks, cleaned)
 }
 
-/// Convert non-constructor methods from impl blocks into regular function source lines.
+/// Convert the methods and constructors of impl blocks into regular function source lines.
 /// Methods get mangled name `StructName_method` and implicit `self: &StructName` first arg.
 /// `self.field` references in body are converted to bare `field` references,
 /// which the existing struct field replacement will then handle.
@@ -272,10 +187,6 @@ pub fn inject_methods_as_functions(impl_blocks: &[ImplBlock], struct_defs: &[Str
         let sibling_methods = struct_methods.get(&block.struct_name);
 
         for method in &block.methods {
-            if method.is_constructor {
-                continue; // Constructors are handled separately at call site.
-            }
-
             // Build argument list: self: &StructName, explicit_args...
             let mut all_args = vec![format!("self: &{}", block.struct_name)];
             for (aname, atype) in &method.args {
@@ -298,7 +209,12 @@ pub fn inject_methods_as_functions(impl_blocks: &[ImplBlock], struct_defs: &[Str
                 .map(|(n, _)| n.clone())
                 .collect();
 
-            for body_line in &method.body {
+            let body = if method.is_constructor {
+                normalize_constructor_literal(&method.body, &block.struct_name)
+            } else {
+                method.body.clone()
+            };
+            for body_line in &body {
                 // Replace `self.field` → bare `field` for each known field,
                 // but if `field` name collides with a parameter, use `__self_field` prefix.
                 let mut processed = body_line.clone();
@@ -351,24 +267,58 @@ pub fn inject_methods_as_functions(impl_blocks: &[ImplBlock], struct_defs: &[Str
                 }
             }
 
-            result.push_str("}\n\n");
+            // The blank line ends up in the data segment; an unused constructor must not leave a trace.
+            result.push_str(if method.is_constructor { "}\n" } else { "}\n\n" });
         }
     }
 
     result
 }
 
-/// Build a map of StructName → constructor fields for `new()` methods.
-pub fn build_constructor_map(impl_blocks: &[ImplBlock]) -> HashMap<String, Vec<(String, String)>> {
-    let mut map = HashMap::new();
-    for block in impl_blocks {
-        for method in &block.methods {
-            if method.is_constructor && !method.constructor_fields.is_empty() {
-                map.insert(block.struct_name.clone(), method.constructor_fields.clone());
-            }
+/// Rewrite the literal of a constructor, `Name { ... }` or `Self { ... }`, so that it
+/// always starts with the line `Self {` and has one field per line.
+fn normalize_constructor_literal(body: &[String], struct_name: &str) -> Vec<String> {
+    let mut lines = Vec::new();
+    for line in body {
+        let (code, _) = split_comment(line);
+        let literal = code.trim().split_once('{')
+            .filter(|(name, _)| name.trim() == "Self" || name.trim() == struct_name);
+        let Some((_, rest)) = literal else {
+            lines.push(line.clone());
+            continue;
+        };
+        lines.push("Self {".to_string());
+        let rest = rest.trim();
+        if let Some(fields) = rest.strip_suffix('}') {
+            lines.extend(split_literal_fields(fields));
+            lines.push("}".to_string());
         }
     }
-    map
+    lines
+}
+
+/// Split `x: 1, y: a + b  z: "t"` into its fields. The comma is optional: a field
+/// starts at each `name:` outside quotes and brackets.
+fn split_literal_fields(text: &str) -> Vec<String> {
+    let mut starts = Vec::new();
+    let mut depth = 0i32;
+    let mut quote: Option<char> = None;
+    for (pos, ch) in text.char_indices() {
+        match (quote, ch) {
+            (Some(open), _) if ch == open => quote = None,
+            (Some(_), _) => {}
+            (None, '"' | '\'') => quote = Some(ch),
+            (None, '[' | '(') => depth += 1,
+            (None, ']' | ')') => depth -= 1,
+            (None, ':') if depth == 0 => {
+                let before = text[..pos].trim_end();
+                starts.push(before.trim_end_matches(is_ident).len());
+            }
+            _ => {}
+        }
+    }
+    let ends = starts.iter().skip(1).copied().chain([text.len()]);
+    starts.iter().zip(ends).map(|(&start, end)| text[start..end].trim().to_string()).collect()
 }
 
 /// Build a set of known methods: (struct_name, method_name) → mangled function name.

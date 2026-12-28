@@ -29,7 +29,7 @@ impl Transpiler<'_> {
         // Filter struct_params to only include known struct types.
         self.current_struct_params = struct_params
             .iter()
-            .filter(|(_, sname)| self.struct_defs.iter().any(|s| s.name == *sname))
+            .filter(|(_, sname)| self.shared.struct_defs.iter().any(|s| s.name == *sname))
             .cloned()
             .collect();
         self.current_local_map.clear();
@@ -83,6 +83,7 @@ impl Transpiler<'_> {
 
     /// Finish a function: restore saved registers and return.
     pub(super) fn close_function(&mut self) {
+        let constructor = self.closing_constructor();
         self.in_function = false;
         // Emit pop + ret at the end of every function except main.
         if self.current_fn_name != "_start" {
@@ -110,6 +111,9 @@ impl Transpiler<'_> {
                     }
                 }
             }
+        }
+        if let Some(struct_name) = constructor {
+            self.collect_constructor(struct_name);
         }
         self.current_arg_map.clear();
         self.current_local_map.clear();

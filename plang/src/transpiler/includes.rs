@@ -43,30 +43,26 @@ impl Transpiler<'_> {
         if is_plang {
             if let Some(ref abs_path) = resolved_path {
                 // Deduplication: skip if already processed.
-                if self.already_included.contains(abs_path) {
+                if self.shared.already_included.contains(abs_path) {
                     // Skip duplicate .p include.
                 } else {
-                    self.already_included.insert(abs_path.clone());
+                    self.shared.already_included.insert(abs_path.clone());
                     match fs::read_to_string(abs_path) {
                         Ok(dep_content) => {
                             let dep_dir = abs_path.parent().map(|p| p.to_path_buf());
                             let dep_result = Transpiler::transpile(
                                 &dep_content,
                                 dep_dir.as_deref(),
-                                &mut self.already_included,
+                                &mut self.shared,
                             );
-                            // Merge: struct defs, data, code — but NOT format/segment headers.
+                            // Merge data and code; structs, defines, methods and instances
+                            // are already in `shared`.
                             // Includes from deps are asm includes, pass them through.
                             self.includes.extend(dep_result.includes);
-                            for sd in dep_result.struct_defs {
-                                if !self.struct_defs.iter().any(|s| s.name == sd.name) {
-                                    self.struct_defs.push(sd);
-                                }
-                            }
-                            // Merge defines so cross-file struct field types
-                            // (e.g. [u8; MEMBOX_SIZE]) resolve correctly.
-                            self.defines.extend(dep_result.defines);
                             self.data_lines.extend(dep_result.data_lines);
+                            self.instance_lines.extend(dep_result.instance_lines);
+                            self.static_inits.extend(dep_result.static_inits);
+                            self.constructors.extend(dep_result.constructors);
                             self.code_lines.extend(dep_result.code_lines);
                         }
                         Err(e) => {

@@ -3,37 +3,23 @@
 //! Joins the transpiled parts into one `.asm` file: includes, the ELF header, struct
 //! definitions, the data segment and the code segment.
 
-use std::collections::{HashMap, HashSet};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
-use super::Transpiler;
+use super::new_instances::{constructor_function, error_line, Constructor};
+use super::{Shared, Transpiler};
 use crate::structs::definitions::StructDef;
+use crate::types::struct_field_directive_with_defines;
 use crate::structs::fields::final_pass_resolve_struct_fields;
 
-/// Result of transpiling a single .p file (without the format/segment wrapper).
+/// Data and code of a single .p file and the files it uses (without the format/segment wrapper).
 #[derive(Default)]
 pub struct TranspileResult {
     pub includes: Vec<String>,
-    pub struct_defs: Vec<StructDef>,
     pub data_lines: Vec<String>,
+    pub instance_lines: Vec<String>,
+    pub static_inits: Vec<String>,
+    pub constructors: Vec<Constructor>,
     pub code_lines: Vec<String>,
-    pub defines: HashMap<String, String>,
-}
-
-impl TranspileResult {
-    /// Merge another result into this one (for recursive `use` of .p files).
-    pub fn merge(&mut self, other: TranspileResult) {
-        self.includes.extend(other.includes);
-        // Add struct defs that aren't already defined (by name).
-        for sd in other.struct_defs {
-            if !self.struct_defs.iter().any(|s| s.name == sd.name) {
-                self.struct_defs.push(sd);
-            }
-        }
-        self.data_lines.extend(other.data_lines);
-        self.code_lines.extend(other.code_lines);
-        self.defines.extend(other.defines);
-    }
 }
 
 /// Process source text that has no base directory. Used by unit tests.
@@ -42,17 +28,66 @@ pub fn process_file(content: &str) -> String {
     process_file_with_base(content, None)
 }
 
+/// Insert the constructor calls of static instances at the beginning of `_start` and
+/// add the constructors that are used.
+fn add_static_initialization(result: &mut TranspileResult) {
+    let calls = std::mem::take(&mut result.static_inits);
+
+    // A constructor may also be called as an ordinary function.
+    let is_called = |constructor: &Constructor| {
+        let call = format!("call {}", constructor_function(&constructor.struct_name));
+        calls.iter()
+            .chain(&result.code_lines)
+            .chain(result.constructors.iter().flat_map(|c| &c.code))
+            .any(|line| line.trim() == call)
+    };
+    let used: Vec<String> = result.constructors.iter()
+        .filter(|c| is_called(c))
+        .flat_map(|c| c.code.iter().cloned())
+        .collect();
+    result.code_lines.extend(used);
+
+    if calls.is_empty() {
+        return;
+    }
+    match result.code_lines.iter().position(|line| line.starts_with("entry _start")) {
+        Some(start) => {
+            result.code_lines.splice(start + 1..start + 1, calls);
+        }
+        None => eprintln!("Warning: static instances are not initialized, there is no 'main'"),
+    }
+}
+
+/// Stop the assembler with a message at calls of a `new` that does not exist.
+fn report_missing_constructors(code_lines: &mut Vec<String>, struct_defs: &[StructDef]) {
+    for definition in struct_defs {
+        let function = constructor_function(&definition.name);
+        let label = format!("{}:", function);
+        if code_lines.iter().any(|line| line.starts_with(&label)) {
+            continue;
+        }
+        let call = format!("call {}", function);
+        if let Some(position) = code_lines.iter().position(|line| line.trim() == call) {
+            code_lines.insert(position, error_line(&format!("{} has no constructor new", definition.name)));
+        }
+    }
+}
+
 /// Process the entire .p source into .asm output.
 ///
 /// Layout of the output:
 ///   1. `include` lines (from `use`)
 ///   2. `format ELF64 executable 3`
 ///   3. struct definitions
-///   4. `segment readable writeable` + all non-function lines
-///   5. `segment readable executable` + all function lines
+///   4. `segment readable writeable` + all non-function lines, then the static
+///      instances created with `Name.new(args)`
+///   5. `segment readable executable` + all function lines; `_start` begins with the
+///      constructor calls of the static instances
 pub fn process_file_with_base(content: &str, source_dir: Option<&Path>) -> String {
-    let mut already_included: HashSet<PathBuf> = HashSet::new();
-    let result = Transpiler::transpile(content, source_dir, &mut already_included);
+    let mut shared = Shared::default();
+    let mut result = Transpiler::transpile(content, source_dir, &mut shared);
+    add_static_initialization(&mut result);
+    report_missing_constructors(&mut result.code_lines, &shared.struct_defs);
 
     let mut out = String::new();
 
@@ -69,12 +104,24 @@ pub fn process_file_with_base(content: &str, source_dir: Option<&Path>) -> Strin
     out.push_str("format ELF64 executable 3\n");
 
     // 3. Struct definitions
-    for sd in &result.struct_defs {
+    for sd in &shared.struct_defs {
         out.push('\n');
-        out.push_str(&sd.to_fasm_with_defines(&result.defines));
+        out.push_str(&sd.to_fasm_with_defines(&shared.defines));
+        for field in &sd.fields {
+            if struct_field_directive_with_defines(&field.ty, &shared.defines).is_none() {
+                let message = format!(
+                    "struct {}: the array length of field {} is not a number or a known define: {}",
+                    sd.name, field.name, field.ty
+                );
+                out.push_str(&error_line(&message));
+                out.push('\n');
+            }
+        }
     }
 
     // 4. Data segment
+    // Instances come last: reserved memory at the end takes no space in the file.
+    result.data_lines.append(&mut result.instance_lines);
     let has_data = result.data_lines.iter().any(|l| !l.trim().is_empty());
     if has_data {
         out.push_str("\nsegment readable writeable\n");
@@ -89,8 +136,8 @@ pub fn process_file_with_base(content: &str, source_dir: Option<&Path>) -> Strin
         out.push_str("\nsegment readable executable\n");
         // Debug: show struct_defs available for final pass
         eprintln!("[final_pass] {} struct defs, {} defines available",
-                  result.struct_defs.len(), result.defines.len());
-        for sd in &result.struct_defs {
+                  shared.struct_defs.len(), shared.defines.len());
+        for sd in &shared.struct_defs {
             eprintln!("[final_pass] struct '{}' fields: {:?}",
                       sd.name,
                       sd.fields.iter().map(|f| format!("{}:{}", f.name, f.ty)).collect::<Vec<_>>()
@@ -99,7 +146,7 @@ pub fn process_file_with_base(content: &str, source_dir: Option<&Path>) -> Strin
         for line in &result.code_lines {
             // Final-pass safety net: resolve any remaining `reg.field[idx]` or `reg.field`
             // patterns that survived earlier passes (e.g. cross-file struct access edge cases).
-            let emitted = final_pass_resolve_struct_fields(line, &result.struct_defs, &result.defines);
+            let emitted = final_pass_resolve_struct_fields(line, &shared.struct_defs, &shared.defines);
             if emitted != *line {
                 eprintln!("[final_pass] RESOLVED: '{}' → '{}'", line.trim(), emitted.trim());
             }

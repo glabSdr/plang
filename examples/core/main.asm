@@ -7,6 +7,14 @@ struc Membox
     .data db 10 dup ?
 end struc
 
+struc DynamicSpace
+    label .
+    .map dq 10 dup ?
+    .sizes dq 10 dup ?
+    .length dq ?
+    .first_free dq ?
+end struc
+
 segment readable writeable
 
 new_line db 10
@@ -29,7 +37,67 @@ db 0
 
 
 
+membox Membox
+
+
+;    fn is_it_possible_to_get (i: i64) {
+;        if i > DynamicSpaceMaxNumber {
+;            panic("Out of dynamic space max number")
+;        }
+
+;        return
+;    }
+
+;    fn get_or_panic(i: u64) {
+;        is_it_possible_to_get(i)
+;        rax = self.map[i]
+;        if rax == -1 {
+;            panic("Tried to get free area")
+;        }
+
+;        rdx = self.sizes[i]
+;        return rax, rdx
+;    }
+
+;    fn remove_or_panic(i64) {
+;        is_it_possible_to_get(i)
+;        rax = self.map[i]
+;        if rax == -1 {
+;            panic("Tried to get free area")
+;        }
+;        self.map[i] = -1
+
+;        rdx = self.sizes[i]
+;        self.sizes[i] = 0
+
+;        return rax, rdx
+;    }
+
+;    fn free(i: u64) {
+;        r8, r9 remove_or_panic()
+;        let size: i64 = r9
+;        membox.free(r8, r9)
+
+;        i++
+;        loop {
+;            if self.map[i] == -1 {
+;                continue
+;            }
+
+;            self.map[i] -= size
+
+;            i++
+;            if i == self.first_free {
+;                break
+;            }
+;        }
+;    }
+;}
+
+;use "./plang/core/table_core.p"
+
 define MEMBOX_SIZE 10
+define DynamicSpaceMaxNumber 10
 
 
 segment readable executable
@@ -198,6 +266,26 @@ Membox_free:
     jmp .Membox_free_epilogue
 .Membox_free_epilogue:
     pop r12
+    pop rbp
+    pop rbx
+    ret
+DynamicSpace_alloc:
+    push rbx
+    push rbp
+    mov rbx, rdi
+    mov rbp, rsi
+    mov rdi, membox
+    mov rsi, rbp
+    call Membox_alloc
+    mov r8, rax
+    mov r9, [rbx + 168]
+    mov [rbx + r9*8], r8
+
+    add qword [rbx + 168], 1
+
+        mov rax, r9
+    jmp .DynamicSpace_alloc_epilogue
+.DynamicSpace_alloc_epilogue:
     pop rbp
     pop rbx
     ret

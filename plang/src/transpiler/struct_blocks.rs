@@ -4,6 +4,7 @@
 //! `let name: Name { ... }`. Values become data lines at global scope and `mov`
 //! instructions inside a function.
 
+use super::new_instances::error_line;
 use super::string_lengths::insert_length_constant;
 use super::Transpiler;
 use crate::data::process_string_escapes;
@@ -18,10 +19,13 @@ impl Transpiler<'_> {
         if self.in_struct {
             let trimmed = line.trim();
             if trimmed == "}" {
-                self.struct_defs.push(StructDef {
-                    name: self.current_struct_name.clone(),
-                    fields: self.current_struct_fields.clone(),
-                });
+                // The first definition of a name is used, also between files.
+                if !self.shared.struct_defs.iter().any(|s| s.name == self.current_struct_name) {
+                    self.shared.struct_defs.push(StructDef {
+                        name: self.current_struct_name.clone(),
+                        fields: self.current_struct_fields.clone(),
+                    });
+                }
                 self.in_struct = false;
                 self.current_struct_name.clear();
                 self.current_struct_fields.clear();
@@ -31,8 +35,12 @@ impl Transpiler<'_> {
             if trimmed.is_empty() { return true; }
             // Strip comments from field line.
             let (field_code, _) = split_comment(trimmed);
-            if let Some(field) = parse_struct_field_with_defines(field_code, &self.defines) {
+            if let Some(field) = parse_struct_field_with_defines(field_code, &self.shared.defines) {
                 self.current_struct_fields.push(field);
+            } else if !field_code.trim().is_empty() {
+                // Without the field, every use of it would fail with an unrelated message.
+                let message = format!("struct {}: unknown field type in: {}", self.current_struct_name, field_code.trim());
+                self.data_lines.push(error_line(&message));
             }
             return true;
         }
@@ -50,12 +58,15 @@ impl Transpiler<'_> {
         let trimmed = field_code.trim();
         if trimmed == "}" {
             let fields = std::mem::take(&mut self.struct_init_fields);
-            if self.in_function {
+            if self.in_constructor_literal {
+                self.emit_constructor_literal(&fields);
+            } else if self.in_function {
                 self.emit_local_struct_init(&fields);
             } else {
                 self.emit_global_struct_init(&fields);
             }
             self.in_struct_init = false;
+            self.in_constructor_literal = false;
             return true;
         }
 
@@ -104,7 +115,7 @@ impl Transpiler<'_> {
 
     /// Convert a field value to a fasm operand. `name.len()` and `&"string"` also
     /// add the length constant or the string itself to the data segment.
-    fn struct_init_value(&mut self, raw_value: &str) -> String {
+    pub(super) fn struct_init_value(&mut self, raw_value: &str) -> String {
         let value = raw_value.trim();
 
         // `.len()` method.
@@ -115,8 +126,8 @@ impl Transpiler<'_> {
         // `&"string"` — anonymous string literal.
         if is_string_reference(value) {
             let string_content = &value[2..value.len() - 1];
-            let label = format!("__anon_str_{}", self.anon_str_counter);
-            self.anon_str_counter += 1;
+            let label = format!("__anon_str_{}", self.shared.anon_str_counter);
+            self.shared.anon_str_counter += 1;
             let escaped = process_string_escapes(&format!(" '{}'", string_content));
             self.data_lines.push(format!("{} db{}", label, escaped));
             return label;
@@ -128,6 +139,6 @@ impl Transpiler<'_> {
 }
 
 /// Returns true for `&"string"`.
-fn is_string_reference(value: &str) -> bool {
+pub(super) fn is_string_reference(value: &str) -> bool {
     value.starts_with("&\"") && value.ends_with('"')
 }

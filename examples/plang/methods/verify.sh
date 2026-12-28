@@ -5,6 +5,7 @@ cd "$(dirname "$0")" || exit 1
 expected=$(cat <<'END'
 ticks: ok
 added: ok
+argument: ok
 value: ok
 exit code: 0
 END

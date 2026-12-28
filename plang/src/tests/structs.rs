@@ -178,3 +178,16 @@ fn main () {
     // code
     assert!(output.contains("entry _start\n"));
 }
+
+#[test]
+fn struct_field_of_unknown_type_is_reported() {
+    let output = process_file("define N 4\nstruct S {\n    // comment\n    a: [i64, N]\n    b: i64\n}\n");
+    assert!(output.contains("err 'struct S: unknown field type in: a: [i64, N]'"), "got:\n{}", output);
+    assert_eq!(output.matches("err '").count(), 1, "got:\n{}", output);
+}
+
+#[test]
+fn struct_array_of_unknown_length_is_reported() {
+    let output = process_file("struct S {\n    a: [i64; N]\n}\n");
+    assert!(output.contains("err 'struct S: the array length of field a"), "got:\n{}", output);
+}

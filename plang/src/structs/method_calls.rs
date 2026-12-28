@@ -12,7 +12,7 @@ use crate::text::is_ident;
 /// Handles standalone calls like `x.set_v(42)` and `x.get_v()`.
 pub fn transform_method_call(
     code: &str,
-    var_types: &HashMap<String, String>,
+    object_type: impl Fn(&str) -> Option<String>,
     method_map: &HashMap<(String, String), String>,
 ) -> Option<String> {
     let trimmed = code.trim();
@@ -37,10 +37,10 @@ pub fn transform_method_call(
     }
 
     // Look up the variable's struct type.
-    let struct_type = var_types.get(var_name)?;
+    let struct_type = object_type(var_name)?;
 
     // Look up the mangled function name.
-    let key = (struct_type.clone(), method_name.to_string());
+    let key = (struct_type, method_name.to_string());
     let mangled_name = method_map.get(&key)?;
 
     // Extract the arguments from the parentheses.

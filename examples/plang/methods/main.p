@@ -4,6 +4,7 @@ let ok: str = " ok\n"
 let wrong: str = " WRONG\n"
 let t_ticks: str = "ticks:"
 let t_added: str = "added:"
+let t_argument: str = "argument:"
 let t_value: str = "value:"
 
 struct Counter {
@@ -23,9 +24,10 @@ impl Counter {
         self.value += ret0
     }
 
+    // Both forms call a method of the same object.
     fn tick_twice() {
         tick()
-        tick()
+        self.tick()
     }
 
     fn raise(n: i64) {
@@ -39,6 +41,11 @@ impl Counter {
 }
 
 let counter: Counter
+
+// Methods can also be called on an argument of type `&Counter`.
+fn raise_by_two(c: &Counter) {
+    c.raise(2)
+}
 
 // Print a zero-terminated string.
 fn print(text: &str) {
@@ -67,7 +74,10 @@ fn main() {
     let result = counter.raise(100)
     check(t_added, result, 125)
 
+    raise_by_two(counter)
+    check(t_argument, ret0, 127)
+
     ret0 = [counter.value]
-    check(t_value, ret0, 125)
+    check(t_value, ret0, 127)
     os.exit(0)
 }

@@ -160,21 +160,6 @@ pub fn parse_array_init(value: &str) -> Option<(String, usize)> {
     Some((fill, count))
 }
 
-/// Convert array init value like `[0; 1024]` to fasmg `1024 dup(0)`.
-/// If the value isn't an array init, return it as-is.
-pub fn convert_array_init_value(value: &str, _directive: &str) -> String {
-    let v = value.trim();
-    if v.starts_with('[') && v.ends_with(']') {
-        let inner = v[1..v.len()-1].trim();
-        if let Some(semi) = inner.find(';') {
-            let fill = inner[..semi].trim();
-            let count = inner[semi+1..].trim();
-            return format!("{} dup({})", count, fill);
-        }
-    }
-    value.to_string()
-}
-
 /// Generate fasmg data line for an array declaration.
 /// `let buf: [u8; 1024] = [0; 1024]` → `buf db 1024 dup(0)`
 /// `let buf: [u8; 1024]` (no value) → `buf rb 1024`

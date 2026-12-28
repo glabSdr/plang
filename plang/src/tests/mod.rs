@@ -13,6 +13,7 @@ mod functions;
 mod impls;
 mod includes;
 mod let_declarations;
+mod new_instances;
 mod registers;
 mod reorder;
 mod returns;

@@ -28,7 +28,7 @@ impl Transpiler<'_> {
         // ── `panic("msg")` built-in ──
         if code.starts_with("panic(") && code.ends_with(')') {
             let resolved = self.resolve_names(line, rename_map);
-            if let Some((panic_code, panic_data)) = transform_panic(&resolved, &mut self.anon_str_counter) {
+            if let Some((panic_code, panic_data)) = transform_panic(&resolved, &mut self.shared.anon_str_counter) {
                 self.data_lines.push(panic_data);
                 self.code_lines.extend(panic_code);
                 return true;
@@ -101,7 +101,7 @@ impl Transpiler<'_> {
     /// `x.method(args)` → `StructName_method(&x, args)`; other lines are unchanged.
     fn rewrite_method_call(&self, line: &str) -> String {
         let (code, comment) = split_comment(line);
-        match transform_method_call(code, &self.var_types, &self.method_map) {
+        match transform_method_call(code, |object| self.object_type(object), &self.shared.method_map) {
             Some(call) if comment.is_empty() => call,
             Some(call) => format!("{} ;{}", call, comment),
             None => line.to_string(),

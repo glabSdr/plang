@@ -5,7 +5,7 @@
 //! registers, global values become data lines.
 
 use super::{indent_of, RenameMap, Transpiler};
-use crate::data::{convert_array_init_value, double_to_single_quotes, emit_array_data, transform_data_types};
+use crate::data::{double_to_single_quotes, emit_array_data, transform_data_types};
 use crate::lowering::assignment::transform_assignment;
 use crate::lowering::calls::transform_call;
 use crate::lowering::declarations::{parse_len_method, parse_let_decl};
@@ -34,6 +34,9 @@ impl Transpiler<'_> {
         if !raw_trimmed.starts_with("let ") {
             return false;
         }
+        if self.let_new_instance(raw_trimmed, rename_map) {
+            return true;
+        }
         if self.open_struct_literal(raw_trimmed) || self.let_untyped_call(line, raw_trimmed, rename_map) {
             return true;
         }
@@ -47,24 +50,17 @@ impl Transpiler<'_> {
             format!(" ;{}", rename_registers(&rename_args(raw_comment, rename_map)))
         };
 
-        // ── Constructor call: `let x: A = A.new()` ──
-        if raw_value.ends_with(".new()")
-            && self.emit_constructor_call(line, &name, raw_value.trim_end_matches(".new()"))
-        {
-            return true;
-        }
-
         // ── Method call as value: `let val: u64 = x.get_v()` ──
-        if self.emit_method_call_value(line, &name, &raw_value) {
+        if self.emit_method_call_value(line, &name, &rename_args(&raw_value, rename_map)) {
             return true;
         }
 
         // ── Struct instantiation: `let s: StructName` ──
         // Always in data segment (structs live in memory).
-        if self.struct_defs.iter().any(|s| s.name == var_type) {
+        if self.shared.struct_defs.iter().any(|s| s.name == var_type) {
             self.data_lines.push(format!("{} {}{}", name, var_type, comment_suffix));
             // Track variable type for method dispatch.
-            self.var_types.insert(name, var_type);
+            self.shared.var_types.insert(name, var_type);
             return true;
         }
 
@@ -112,12 +108,12 @@ impl Transpiler<'_> {
         let Some((name, var_type, _)) = parse_let_decl(declaration.trim_end()) else {
             return false;
         };
-        if !self.struct_defs.iter().any(|s| s.name == var_type) {
+        if !self.shared.struct_defs.iter().any(|s| s.name == var_type) {
             return false;
         }
 
         // Track variable type for method dispatch.
-        self.var_types.insert(name.clone(), var_type.clone());
+        self.shared.var_types.insert(name.clone(), var_type.clone());
         // Add struct instance to data segment.
         self.data_lines.push(format!("{} {}", name, var_type));
         self.in_struct_init = true;
@@ -127,8 +123,7 @@ impl Transpiler<'_> {
         true
     }
 
-    /// Declarations without a type whose value is a constructor or method call:
-    /// `let p = Point.new()` and `let v = p.get()`.
+    /// Declaration without a type whose value is a method call: `let v = p.get()`.
     fn let_untyped_call(&mut self, line: &str, raw_trimmed: &str, rename_map: &RenameMap) -> bool {
         let Some(eq_pos) = raw_trimmed.find('=') else {
             return false;
@@ -140,47 +135,8 @@ impl Transpiler<'_> {
             return false;
         }
 
-        if rhs.ends_with(".new()") && self.emit_constructor_call(line, var_name, rhs.trim_end_matches(".new()")) {
-            return true;
-        }
         // References to args/locals in the call get renamed.
         !raw_trimmed.contains(':') && self.emit_method_call_value(line, var_name, &rename_args(rhs, rename_map))
-    }
-
-    /// Emit `name` as an instance of `struct_name`, initialized from its `new()`.
-    /// Returns false if the struct has no constructor.
-    fn emit_constructor_call(&mut self, line: &str, name: &str, struct_name: &str) -> bool {
-        let Some(ctor_fields) = self.constructor_map.get(struct_name).cloned() else {
-            return false;
-        };
-        // Track variable type for method dispatch.
-        self.var_types.insert(name.to_string(), struct_name.to_string());
-
-        // Emit initialized struct fields in data segment.
-        if self.struct_defs.iter().any(|s| s.name == struct_name) {
-            for (field_name, field_value) in &ctor_fields {
-                let directive = self.field_directive(struct_name, field_name);
-                let value = field_value.trim();
-                let operand = if value.starts_with("&\"") || value.starts_with("&'") {
-                    // Anonymous string: emit it separately and store its address.
-                    let label = format!("__anon_str_{}", self.anon_str_counter);
-                    self.anon_str_counter += 1;
-                    let str_data = format!("{} db {}", label, double_to_single_quotes(&value[1..]));
-                    self.data_lines.push(transform_data_types(&str_data));
-                    label
-                } else {
-                    // The value may be an array init like [0; 1024].
-                    convert_array_init_value(value, directive)
-                };
-                self.data_lines.push(format!("{}.{} {} {}", name, field_name, directive, operand));
-            }
-        }
-
-        // If inside a function, also set up a register pointer.
-        if self.in_function {
-            self.bind_pointer_local(line, name, "");
-        }
-        true
     }
 
     /// Emit a method call and keep its result (`rax`) in a register named `var_name`.
@@ -192,10 +148,10 @@ impl Transpiler<'_> {
         let Some((obj_name, meth_name, args_str)) = parse_method_call_expr(rhs) else {
             return false;
         };
-        let Some(struct_type) = self.var_types.get(obj_name) else {
+        let Some(struct_type) = self.object_type(obj_name) else {
             return false;
         };
-        let Some(mangled) = self.method_map.get(&(struct_type.clone(), meth_name.to_string())) else {
+        let Some(mangled) = self.shared.method_map.get(&(struct_type, meth_name.to_string())) else {
             return false;
         };
 

@@ -141,3 +141,49 @@ fn main() {
     assert!(!output.contains("include"), "no include for .p, got:\n{}", output);
     let _ = fs::remove_dir_all(dir);
 }
+
+#[test]
+fn methods_and_instances_are_known_in_all_files() {
+    use std::fs;
+    let dir = std::env::temp_dir().join(format!("plang_test_methods_{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    // The size of `pad` is defined by the main file.
+    fs::write(dir.join("cell.p"), "\
+struct Cell {
+    pad: [u8; PAD]
+    v: i64
+}
+impl Cell {
+    fn new(v: i64) {
+        Self { v: v }
+    }
+    fn get() {
+        return self.v
+    }
+}
+let shared: Cell = Cell.new(1)
+").unwrap();
+    // Has no `use` and relies on files merged before it.
+    fs::write(dir.join("user.p"), "\
+fn read() {
+    let v = shared.get()
+    return v
+}
+").unwrap();
+    let output = process_file_with_base("\
+define PAD 5
+use \"cell.p\"
+use \"user.p\"
+let own: Cell
+fn main() {
+    own.get()
+    shared.get()
+    os.exit(0)
+}
+", Some(&dir));
+    let _ = fs::remove_dir_all(&dir);
+    assert_eq!(output.matches("    mov rdi, shared\n    call Cell_get\n").count(), 2, "got:\n{}", output);
+    assert!(output.contains("    mov rdi, own\n    call Cell_get\n"), "got:\n{}", output);
+    assert!(output.contains("mov rax, [rbx + 5]"), "wrong offset, got:\n{}", output);
+}

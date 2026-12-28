@@ -116,6 +116,35 @@ pub fn find_str_outside_brackets(s: &str, needle: &str) -> Option<usize> {
     None
 }
 
+/// Split at `separator`, but not inside quotes, `[]` or `()`.
+pub fn split_outside_quotes(s: &str, separator: char) -> Vec<&str> {
+    let mut parts = Vec::new();
+    let mut start = 0;
+    let mut depth = 0i32;
+    let mut quote: Option<char> = None;
+    for (pos, ch) in s.char_indices() {
+        match quote {
+            Some(open) => {
+                if ch == open {
+                    quote = None;
+                }
+            }
+            None => match ch {
+                '"' | '\'' => quote = Some(ch),
+                '[' | '(' => depth += 1,
+                ']' | ')' => depth -= 1,
+                _ if ch == separator && depth == 0 => {
+                    parts.push(&s[start..pos]);
+                    start = pos + ch.len_utf8();
+                }
+                _ => {}
+            },
+        }
+    }
+    parts.push(&s[start..]);
+    parts
+}
+
 /// Strip the inline comment from a line.
 /// In .p source, comments start with `//`.
 /// Returns (code_part, comment_body_after_marker).

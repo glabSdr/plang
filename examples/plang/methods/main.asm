@@ -21,6 +21,9 @@ db 0
 t_added db 'added:'
 __t_added_len = $ - t_added
 db 0
+t_argument db 'argument:'
+__t_argument_len = $ - t_argument
+db 0
 t_value db 'value:'
 __t_value_len = $ - t_value
 db 0
@@ -28,6 +31,8 @@ db 0
 
 
 counter Counter
+
+; Methods can also be called on an argument of type `&Counter`.
 
 ; Print a zero-terminated string.
 
@@ -40,16 +45,25 @@ counter Counter
 
 
 segment readable executable
+raise_by_two:
+    push rbx
+    mov rbx, rdi
+    mov rdi, rbx
+    mov rsi, 2
+    call Counter_raise
+.raise_by_two_epilogue:
+    pop rbx
+    ret
 print:
     push rbx
     mov rbx, rdi
     xor r8, r8
-.strlen_start_3:
+.strlen_start_12:
     cmp byte [rbx + r8], 0
-    je .strlen_done_3
+    je .strlen_done_12
     inc r8
-    jmp .strlen_start_3
-.strlen_done_3:
+    jmp .strlen_start_12
+.strlen_done_12:
     mov rax, 1
     mov rdi, 1
     mov rsi, rbx
@@ -108,10 +122,17 @@ _start:
     mov rdx, 125
     call check
 
+    mov rdi, counter
+    call raise_by_two
+    mov rdi, t_argument
+    mov rsi, rax
+    mov rdx, 127
+    call check
+
     mov rax, [counter.value]
     mov rdi, t_value
     mov rsi, rax
-    mov rdx, 125
+    mov rdx, 127
     call check
     mov rax, 60
     mov rdi, 0

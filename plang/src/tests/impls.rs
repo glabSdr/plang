@@ -26,9 +26,10 @@ fn main() {
 }
 ";
     let output = process_file(input);
-    // Constructor should produce data segment entries.
-    assert!(output.contains("p.x dq 10"), "should have p.x dq 10, got:\n{}", output);
-    assert!(output.contains("p.y dq 20"), "should have p.y dq 20, got:\n{}", output);
+    // The instance is reserved memory, filled by the constructor.
+    assert!(output.contains("\np Point\n"), "should reserve p, got:\n{}", output);
+    assert!(output.contains("mov qword [rbx], 10"), "should store x, got:\n{}", output);
+    assert!(output.contains("mov qword [rbx + 8], 20"), "should store y, got:\n{}", output);
 }
 
 #[test]
@@ -247,8 +248,8 @@ fn main() {
 ";
     let output = process_file(input);
     // Self {} should work the same as Point {}.
-    assert!(output.contains("p.x dq 5"), "should have p.x dq 5, got:\n{}", output);
-    assert!(output.contains("p.y dq 15"), "should have p.y dq 15, got:\n{}", output);
+    assert!(output.contains("mov qword [rbx], 5"), "should store x, got:\n{}", output);
+    assert!(output.contains("mov qword [rbx + 8], 15"), "should store y, got:\n{}", output);
 }
 
 #[test]
@@ -314,5 +315,52 @@ fn main() {
     let output = process_file(input);
     assert!(output.contains("call Counter_set"), "should call Counter_set, got:\n{}", output);
     assert!(output.contains("call Counter_get"), "should call Counter_get, got:\n{}", output);
-    assert!(output.contains("c.val dq 0"), "should init c.val to 0, got:\n{}", output);
+    assert!(output.contains("mov qword [rbx], 0"), "should init val to 0, got:\n{}", output);
+}
+
+const CELL: &str = "\
+struct Cell {
+    v: i64
+}
+impl Cell {
+    fn get() {
+        return self.v
+    }
+    fn plus(n: i64) {
+        let old = self.get()
+        self.get()
+    }
+}
+";
+
+#[test]
+fn methods_of_self_and_of_arguments() {
+    let output = process_file(&format!("{CELL}\
+fn f(c: &Cell, k: i64) {{
+    let r: i64 = c.plus(k)
+    c.get()
+}}
+"));
+    // `self` and `c` are both the first argument, held in rbx.
+    assert_eq!(output.matches("    mov rdi, rbx\n    call Cell_get\n").count(), 3, "got:\n{}", output);
+    assert!(output.contains("    mov rdi, rbx\n    mov rsi, rbp\n    call Cell_plus\n    mov r8, rax\n"), "got:\n{}", output);
+}
+
+#[test]
+fn argument_hides_instance_of_another_type() {
+    let output = process_file(&format!("{CELL}\
+struct Other {{
+    w: i64
+}}
+impl Other {{
+    fn get() {{
+        return self.w
+    }}
+}}
+let c: Cell
+fn f(c: &Other) {{
+    c.get()
+}}
+"));
+    assert!(output.contains("    mov rdi, rbx\n    call Other_get\n"), "got:\n{}", output);
 }

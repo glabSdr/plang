@@ -3,8 +3,14 @@
 cd "$(dirname "$0")" || exit 1
 
 expected=$(cat <<'END'
-config
-exit code: 43
+first, 6 x 7
+second, 2 x 3
+area: ok
+narrow fields: ok
+cells: ok
+not listed: ok
+method: ok
+exit code: 0
 END
 )
 actual=$(./main.out; echo "exit code: $?")

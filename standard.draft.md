@@ -1073,8 +1073,8 @@ The output always has this order:
 | 1 | `include` lines from `use` of files that are not `.p` |
 | 2 | `format ELF64 executable 3` |
 | 3 | `struc` blocks, one per struct |
-| 4 | `segment readable writeable` with everything written outside functions |
-| 5 | `segment readable executable` with all functions |
+| 4 | `segment readable writeable` with everything written outside functions, then the static instances (section 13.3) |
+| 5 | `segment readable executable` with all functions, then the constructors that are used |
 
 Segments without content are omitted. Functions appear in source order, followed by the methods from `impl` blocks.
 
@@ -1097,7 +1097,7 @@ Source is processed **line by line**. Functions and data labels MAY be used befo
 
 ### Escape sequences
 
-Processed in `str` values and in `&"…"` values of struct literals, but not in `panic` or in `new` [D20]:
+Processed in `str` values and in `&"…"` values of struct literals, but not in `panic`:
 
 | Escape | Bytes |
 |---|---|
@@ -1182,7 +1182,7 @@ Types determine the size of **data in memory**. Every value in a register is 64 
 - The file is searched for in the directory of the current file, then in each parent directory. Structs used by `impl` methods are only pre-scanned when the path is relative to the current file, so that form is preferred.
 - A `.p` file is merged at most once, however many files use it.
 - A missing `.p` file causes a warning and is skipped. Any other missing file is emitted as written.
-- All names share one namespace.
+- All names share one namespace. A file knows the constants, structs, methods and instances of the files merged before it, and those that stand before its `use` line. Its own `impl` blocks are known from its first line.
 
 ### 5.2 `define`
 
@@ -1219,6 +1219,7 @@ ptr dq msg
 - After every `db` line the transpiler adds `__name_len`, the length in bytes, and a zero byte. This applies to `str`, `i8` and `u8` values and initialized byte arrays.
 - `__name_len` MAY be used directly, for example `os.write(1, msg, __msg_len)`. It is the only reliable way to get the length of a global string at compile time.
 - A value MUST be given, except for arrays and structs.
+- `let name: Name = Name.new(args)` creates a struct that is initialized when the program starts (section 13.3).
 
 ### 5.4 Global arrays
 
@@ -1315,6 +1316,8 @@ _start:
     mov rdi, 0
     syscall
 ```
+
+If the program has static instances (section 13.3), the calls of their constructors stand between `_start:` and the first statement.
 
 `main` is the entry point. It takes no arguments, gets no epilogue, and MUST end with `os.exit`. It MUST NOT use `return`, because there is no caller to return to.
 
@@ -1847,7 +1850,7 @@ end struc
 
 - One field per line; the comma is optional.
 - Fields are laid out in order **without alignment padding**. Offsets here are 0, 8, 16 and 17.
-- Field types: integers, `&str` and arrays. A field of any other type, such as another struct, is silently dropped.
+- Field types: integers, `&str` and arrays. A field of any other type, such as another struct, stops the assembler with a message. So does an array whose length is neither a number nor a known `define`. The element type and the length are separated by a semicolon: `[i64; 4]`.
 
 ### 12.2 Instances
 
@@ -1857,6 +1860,8 @@ let p: Point
 ```asm
 p Point
 ```
+
+For an instance that is initialized by a constructor, see section 13.3.
 
 An instance always lives in the data segment and exists once, even when declared inside a function. It takes no local register. Its name MUST be unique in the whole program.
 
@@ -2002,36 +2007,129 @@ Counter_add:
 | `object.method(args)` as a statement | yes |
 | `let v = object.method(args)`, `let v: T = object.method(args)` | yes, inside functions |
 | `method(args)` inside the same `impl`, as a statement | yes, calls the method on the same object |
-| `self.method(args)`, `argument.method(args)` | no [D19] |
+| `self.method(args)` in a method, `argument.method(args)` for an argument of type `&Name`, in both forms above | yes |
 | `x = object.method(args)`, or use in an expression | no [D12] |
 
-`object` MUST be an instance declared earlier in the same file with `let object: Name`.
+`object` MUST be an instance declared earlier, in the same file or in a file merged earlier with `use`. The `impl` block MAY be in a third file, under the same condition. An argument of type `&Name` hides an instance with the same name.
 
-### 13.3 Constructor `new`
+```rust
+fn twice(c: &Counter, n: i64) {
+    c.add(n)
+    c.add(n)
+}
+```
+```asm
+    mov rdi, rbx
+    mov rsi, rbp
+    call Counter_add
+    mov rdi, rbx
+    mov rsi, rbp
+    call Counter_add
+```
+
+### 13.3 Instances with a constructor: `Name.new(args)`
 
 ```rust
 struct Size {
     w: i64
     h: i64
+    area: i64
 }
 impl Size {
-    fn new() {
+    fn new(w: i64, h: i64) {
         Self {
-            w: 10
-            h: 20
+            w: w
+            h: h
+            area: w * h
         }
     }
 }
-let s = Size.new()
+let s: Size = Size.new(10, 20)
+fn main() {
+    os.exit(0)
+}
 ```
 ```asm
-s.w dq 10
-s.h dq 20
+s Size
+```
+```asm
+entry _start
+_start:
+    mov rdi, s
+    mov rsi, 10
+    mov rdx, 20
+    call Size_new
+    mov rax, 60
+    mov rdi, 0
+    syscall
+Size_new:
+    push rbx
+    push rbp
+    push r12
+    mov rbx, rdi
+    mov rbp, rsi
+    mov r12, rdx
+    mov qword [rbx], rbp
+    mov qword [rbx + 8], r12
+    mov rcx, rbp
+    imul rcx, r12
+    mov qword [rbx + 16], rcx
+.Size_new_epilogue:
+    pop r12
+    pop rbp
+    pop rbx
+    ret
 ```
 
-`new` is a template of constant field values, not a function; no code is generated for it. It takes no arguments. Its body is one literal, `Self { … }` or `Name { … }`, on one or several lines. Allowed values are constants, label names, `&"text"` [D20] and `[value; count]`.
+**Declaration.** `let name: Name = Name.new(args)`. The type MAY be omitted; if given, it MUST be the struct whose `new` is called.
 
-The result currently has no label of its own, so it supports only direct access `[s.w]`, not methods or passing by address [D15].
+- The instance is uninitialized memory at the end of the data segment. It takes no space in the executable and is filled with zeros by the system.
+- The result is an ordinary instance (section 12.2): access by name, methods and passing by address are all available.
+- `new` takes at most 5 arguments. An argument is a constant, `label` or `&label`, `&"text"`, `label.len()`, or memory such as `[count]`, which is read at the time of the call. Inside a function, arguments, locals, registers and fields are allowed as well.
+
+**Outside functions** the instance is *static*:
+
+- `_start` calls the constructor before the first statement of `main`. Instances are initialized in the order of their declarations. A file merged with `use` counts at the position of the `use` line.
+- A constructor MAY use instances declared earlier. Instances declared later still contain zeros.
+
+**Inside a function** the constructor is called where the declaration stands:
+
+```rust
+let p: Size = Size.new(a, 5)
+```
+```asm
+p Size
+```
+```asm
+    mov rdi, p
+    mov rsi, rbx
+    mov rdx, 5
+    call Size_new
+```
+
+- The constructor runs every time the declaration is reached, for example in each pass of a loop.
+- The memory is static, as for every instance. There is one `p`, shared by all calls of the function, also recursive ones. A pointer to it stays valid after the function returns, but the next run of the declaration overwrites the contents. Fields that the constructor does not set keep their previous values.
+- The declaration is a call: locals are not kept across it (section 3).
+
+**Constructor.** `new` is compiled to the function `Name_new`, whose first argument is the address of the instance. All rules for methods apply (section 13.1): `self` is implicit, and any statements MAY stand before and after the literal, including calls of other methods. The function is emitted only if the program calls it.
+
+**Literal.** `Self { … }` or `Name { … }`, on one or several lines. The comma between fields is optional. Fields that are not listed are left unchanged.
+
+| Field value | Meaning |
+|---|---|
+| `5`, `'c'`, `name` | constant, argument, local, register or label address |
+| `self.other`, `[label]` | value read from memory |
+| `a + b` | expression with one operator (section 9) |
+| `&label` | address of a label |
+| `&"text"` | address of a new string `__anon_str_N` |
+| `label.len()` | `__label_len`; for an argument, assign `argument.len()` to a local first |
+| `[value; count]` | fills an array field. The number of elements comes from the type of the field |
+
+- Values are stored with the size of the field, so fields of all integer types are allowed.
+- `rcx` is used for intermediate values. `ret0` and `ret1` MAY be used as values, but `/` and `%` overwrite them.
+- Array fields are filled last, with `rep stos`. This overwrites `rax`, `rcx` and `rdi`.
+
+**Mistakes** that the transpiler recognizes stop the assembler with a message: a struct without `new`, a different declared type, too many arguments, an unknown field, or a wrong value for an array field. The number of arguments is otherwise not checked.
 
 ## 14. Inline assembly
 
@@ -2069,8 +2167,9 @@ pop r8
 |---|---|
 | `_start` | `main` |
 | `Name_method` | method of an `impl` block |
+| `Name_new` | constructor `new` of an `impl` block |
 | `__name_len` | length of the byte data `name` |
-| `__anon_str_N` | `&"text"` in a struct literal |
+| `__anon_str_N` | `&"text"` in a struct literal or an argument of `new` |
 | `__panic_str_N` | text of `panic` |
 | `.name_epilogue` | exit point of the function `name` |
 | `.__loop_N`, `.__loop_end_N` | `loop` |
@@ -2095,9 +2194,8 @@ These are the most dangerous: the program can assemble and run.
 | D9 | `a / b`, `a % b` with negative `a` | `rdx` is cleared instead of sign-extended | inline `cqo` and `idiv` |
 | D13 | `os.exit(ret0)` | `rax` is overwritten by the call number first | `r0 = ret0`, `ret0 = 60`, `syscall` |
 | D14 | access to fields and elements narrower than 8 bytes, `field = 1`, `ret0 = field` | 8 bytes are written, destroying the following data, or read, including it | `byte [p.field] = 1` on a named instance; `movzx` with an explicit address |
-| D15 | `u8` fields in a global literal or `new()` | a zero byte is inserted after the field, so later offsets are wrong | set fields inside a function |
+| D15 | `u8` fields in a global literal | a zero byte is inserted after the field, so later offsets are wrong | set fields inside a function |
 | D18 | `fn m(self, n: i64)` in `impl` | `self` is counted twice and all arguments shift by one | `fn m(n: i64)` |
-| D20 | `&"text"` in `new()` | escapes are not processed, and a type name in the text, such as `str`, is replaced by its directive | a global `let` string and `&name` |
 | D21 | `g(r1, r0)`, `return ret1, ret0` | the first move overwrites the source of the second | copy one value to a local first |
 | D22 | a local with the name of a field, then `self.x`, `p.x` or `[p.x]`; an argument with the name of a field, then `p.x` or `[p.x]` | the field name is replaced by the register of the local or argument. Some cases fail to assemble, others do not | different names |
 | D24 | `'b'` in a function that has an argument or local `b` | names are replaced inside quotes as well, giving `'rbp'` | the character code, or another name |
@@ -2115,15 +2213,14 @@ These are the most dangerous: the program can assemble and run.
 | D11 | nested blocks in a `match` arm; `x => ret0 = 1`, `x => c++`, `x => g(1)`, `x => return` | the first `}` closes the arm; the statement is not translated | `if` / `else if`; a block arm |
 | D12 | `ret0 = f(x)`, `let v = f(x)` | passed on as an operand of `mov` | `f(x)`, then `ret0` |
 | D14 | reading an element of a byte array, `ret0 = data[i]`, or a narrow field by name, `ret0 = [p.tag]` | operand sizes do not match | `movzx` with an explicit address |
-| D15 | method call on, or address of, a global literal or `new()` result | the object label is undefined | `let p: Name` |
+| D15 | method call on, or address of, a global literal | the object label is undefined | `let p: Name = Name.new()` |
 | D16 | `if self.x > 1` | no operand size, or two memory operands | `ret0 = self.x`, then `if ret0 > 1` |
 | D17 | `q.x` when `p` and `q` share a field name | replaced twice | separate functions |
-| D19 | `self.m()`, `arg.m()` | left as `rbx.m()` | `m()`; `Name_m(arg)` |
 | D23 | `x += 1 // text`, `x++ // text`, `panic("…") // text` | the comment is taken as part of the statement, or the statement is not recognized | the comment on its own line |
 
 ### Forms that do not exist
 
-`while`, `else` on its own line, `else if` without a preceding `}`, `!x`, `/=`, `%=`, `<<=`, `>>=`, `pub`, `const`, `mut`, `true`/`false`, nested structs, one-line struct literals in `let`, one-line blocks, `new` with arguments, indexing of anything but struct fields, block scopes, stack variables, floating-point types.
+`while`, `else` on its own line, `else if` without a preceding `}`, `!x`, `/=`, `%=`, `<<=`, `>>=`, `pub`, `const`, `mut`, `true`/`false`, nested structs, one-line struct literals in `let`, one-line blocks, indexing of anything but struct fields, block scopes, stack variables, floating-point types.
 
 The README currently shows three of these forms as working: explicit `self` [D18], the one-line literal `let c: Counter { value: 0, step: 1 }`, and the registers `r2` and `r3`.
 
@@ -2139,14 +2236,14 @@ define      = "define" NAME TEXT NL
 global_let  = "let" NAME ":" type "=" constant NL
             | "let" NAME "=" constant NL
             | "let" NAME ":" array [ "=" "[" constant ";" NUMBER "]" ] NL
-            | "let" NAME [ ":" NAME ] "=" NAME ".new()" NL
             | instance
 data_line   = NAME type constant NL | FASM_LINE NL
 
 struct      = "struct" NAME "{" NL { NAME ":" type [","] NL } "}" NL
 impl        = "impl" NAME "{" NL { constructor | function } "}" NL
-constructor = "fn" "new" "()" "{" NL literal "}" NL
-literal     = ( "Self" | NAME ) "{" NL { NAME ":" value [","] NL } "}" NL
+constructor = "fn" "new" "(" [ param { "," param } ] ")" "{" NL { statement | literal } "}" NL
+literal     = ( "Self" | NAME ) "{" [ NL ] { NAME ":" value [","] [ NL ] } "}" NL
+value       = expr | "&" STRING | NAME ".len()" | "[" operand ";" ( NUMBER | NAME ) "]"
 
 function    = "fn" NAME "(" [ param { "," param } ] ")" [ "->" type ] "{" NL
               { statement } "}" NL
@@ -2160,6 +2257,8 @@ local_let   = "let" NAME [ ":" type ] "=" ( expr | method_call | NAME ".len()" )
             | instance
 instance    = "let" NAME ":" NAME NL
             | "let" NAME ":" NAME "{" NL { NAME ":" value [","] NL } "}" NL
+            | "let" NAME [ ":" NAME ] "=" NAME ".new(" [ new_arg { "," new_arg } ] ")" NL
+new_arg     = operand | "&" STRING | NAME ".len()"
 assign      = target "=" expr NL
             | operand ( "+=" | "-=" | "*=" | "&=" | "|=" | "^=" ) operand NL
 incdec      = NAME ( "++" | "--" ) NL

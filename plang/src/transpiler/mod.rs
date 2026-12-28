@@ -17,6 +17,8 @@ mod let_declarations;
 pub mod output;
 /// Statements inside functions and ordinary lines.
 mod statements;
+/// Struct instances created with `Name.new(args)`, and constructors.
+mod new_instances;
 /// Length constants of string data.
 mod string_lengths;
 /// Multi-line `struct` definitions and struct literals.
@@ -30,34 +32,51 @@ use crate::registers::{rename_args, LOCAL_VAR_REGS};
 use crate::structs::definitions::{parse_struct_open, StructDef, StructField};
 use crate::structs::fields::replace_struct_fields;
 use crate::structs::impls::{
-    build_constructor_map, build_method_map, inject_methods_as_functions, parse_impl_blocks,
+    build_method_map, inject_methods_as_functions, parse_impl_blocks,
 };
 use crate::structs::prescan::{prescan_struct_defs_with_defines, prescan_use_files_for_structs};
 use crate::text::split_comment;
 use crate::types::{collect_defines, struct_field_directive_with_defines};
 use control_flow::ControlBlock;
 use output::TranspileResult;
+use new_instances::Constructor;
 
 /// Names of arguments and locals paired with the registers that hold them.
 type RenameMap = Vec<(String, String)>;
+
+/// What the files of one program know about each other. A file merged with `use` starts
+/// with everything known so far, and what it adds stays known afterwards.
+#[derive(Default)]
+pub struct Shared {
+    /// `.p` files that are already part of the output.
+    pub already_included: HashSet<PathBuf>,
+    pub defines: HashMap<String, String>,
+    pub struct_defs: Vec<StructDef>,
+    /// (struct, method) → name of the generated function.
+    pub method_map: HashMap<(String, String), String>,
+    /// Struct instances and their types, for method calls.
+    pub var_types: HashMap<String, String>,
+    /// Counter for the names of generated strings.
+    pub anon_str_counter: usize,
+}
 
 /// State of the main pass over one source file.
 #[derive(Default)]
 pub struct Transpiler<'a> {
     /// Directory of the source file, used to resolve `use` paths.
     source_dir: Option<&'a Path>,
-    /// `.p` files that are already part of the output; shared by nested files.
-    already_included: HashSet<PathBuf>,
+    /// State shared with the other files of the program.
+    shared: Shared,
 
-    // Lookup tables prepared before the main pass.
-    defines: HashMap<String, String>,
-    constructor_map: HashMap<String, Vec<(String, String)>>,
-    method_map: HashMap<(String, String), String>,
+    /// Structs of this file that have a `new`.
+    constructor_structs: HashSet<String>,
 
     // Collected output.
     includes: Vec<String>,
-    struct_defs: Vec<StructDef>,
     data_lines: Vec<String>,
+    instance_lines: Vec<String>, // uninitialized, placed at the end of the data segment
+    static_inits: Vec<String>, // constructor calls for the beginning of `_start`
+    constructors: Vec<Constructor>,
     code_lines: Vec<String>,
 
     // Current function.
@@ -70,9 +89,6 @@ pub struct Transpiler<'a> {
     local_var_count: usize,
     current_struct_params: Vec<(String, String)>, // (register, struct_type)
 
-    // Variable types for method dispatch.
-    var_types: HashMap<String, String>,
-
     // Struct definition being parsed.
     in_struct: bool,
     current_struct_name: String,
@@ -80,12 +96,12 @@ pub struct Transpiler<'a> {
 
     // Struct literal being parsed.
     in_struct_init: bool,
+    in_constructor_literal: bool, // the literal is the `Self { ... }` of a `new`
     struct_init_name: String,
     struct_init_type: String,
     struct_init_fields: Vec<(String, String)>, // (field_name, raw_value)
 
     // Counters for generated names.
-    anon_str_counter: usize,
     label_counter: usize,
 
     // Control flow.
@@ -99,21 +115,33 @@ impl Transpiler<'_> {
     pub fn transpile(
         content: &str,
         source_dir: Option<&Path>,
-        already_included: &mut HashSet<PathBuf>,
+        shared: &mut Shared,
     ) -> TranspileResult {
         // ── Collect `define` constants before anything else ───────
-        let mut defines = collect_defines(content);
+        let mut defines = shared.defines.clone();
+        defines.extend(collect_defines(content));
 
         // ── Pre-scan struct definitions from `use`-d .p files ────
         // We need struct definitions from included files BEFORE inject_methods_as_functions,
         // so that `field` can be resolved even when the struct is in another file.
         let mut prescanned_structs = prescan_struct_defs_with_defines(content, &defines);
         prescan_use_files_for_structs(content, source_dir, &mut prescanned_structs, &mut defines);
+        // Structs of files that were merged earlier.
+        for known in &shared.struct_defs {
+            if !prescanned_structs.iter().any(|s| s.name == known.name) {
+                prescanned_structs.push(known.clone());
+            }
+        }
 
         // ── Pre-process impl blocks ──────────────────────────────
         let (impl_blocks, content_without_impls) = parse_impl_blocks(content);
-        let constructor_map = build_constructor_map(&impl_blocks);
-        let method_map = build_method_map(&impl_blocks);
+        shared.defines = defines;
+        shared.method_map.extend(build_method_map(&impl_blocks));
+        let constructor_structs = impl_blocks
+            .iter()
+            .filter(|block| block.methods.iter().any(|m| m.is_constructor))
+            .map(|block| block.struct_name.clone())
+            .collect();
         // Inject methods as regular functions at the end of source.
         // Now prescanned_structs includes structs from `use`-d files,
         // so self.field → field replacement works for cross-file structs.
@@ -125,10 +153,8 @@ impl Transpiler<'_> {
 
         let mut transpiler = Transpiler {
             source_dir,
-            already_included: std::mem::take(already_included),
-            defines,
-            constructor_map,
-            method_map,
+            shared: std::mem::take(shared),
+            constructor_structs,
             ..Default::default()
         };
         for line in full_content.lines() {
@@ -136,13 +162,14 @@ impl Transpiler<'_> {
         }
         transpiler.append_missing_string_lengths();
 
-        *already_included = transpiler.already_included;
+        *shared = transpiler.shared;
         TranspileResult {
             includes: transpiler.includes,
-            struct_defs: transpiler.struct_defs,
             data_lines: transpiler.data_lines,
+            instance_lines: transpiler.instance_lines,
+            static_inits: transpiler.static_inits,
+            constructors: transpiler.constructors,
             code_lines: transpiler.code_lines,
-            defines: transpiler.defines,
         }
     }
 
@@ -156,6 +183,10 @@ impl Transpiler<'_> {
             self.in_struct = true;
             self.current_struct_name = sname;
             self.current_struct_fields.clear();
+            return;
+        }
+
+        if self.open_constructor_literal(line) {
             return;
         }
 
@@ -208,7 +239,18 @@ impl Transpiler<'_> {
     /// with memory operands.
     fn resolve_names(&self, text: &str, rename_map: &RenameMap) -> String {
         let renamed = rename_args(text, rename_map);
-        replace_struct_fields(&renamed, &self.current_struct_params, &self.struct_defs, &self.defines)
+        replace_struct_fields(&renamed, &self.current_struct_params, &self.shared.struct_defs, &self.shared.defines)
+    }
+
+    /// Struct type of `object` in a method call. `object` is an instance, or an argument
+    /// of type `&Name` given by its name or register. Arguments hide instances.
+    fn object_type(&self, object: &str) -> Option<String> {
+        let argument_type = self.current_arg_map
+            .iter()
+            .find(|(name, register)| name == object || register == object)
+            .and_then(|(_, register)| self.current_struct_params.iter().find(|(r, _)| r == register))
+            .map(|(_, struct_name)| struct_name);
+        argument_type.or_else(|| self.shared.var_types.get(object)).cloned()
     }
 
     /// Reserve the next free local register for `name`.
@@ -222,11 +264,11 @@ impl Transpiler<'_> {
 
     /// Data directive for a struct field, `dq` if the struct or field is unknown.
     fn field_directive(&self, struct_name: &str, field_name: &str) -> &'static str {
-        self.struct_defs
+        self.shared.struct_defs
             .iter()
             .find(|s| s.name == struct_name)
             .and_then(|s| s.fields.iter().find(|f| f.name == field_name))
-            .and_then(|f| struct_field_directive_with_defines(&f.ty, &self.defines))
+            .and_then(|f| struct_field_directive_with_defines(&f.ty, &self.shared.defines))
             .map(|(directive, _)| directive)
             .unwrap_or("dq")
     }
