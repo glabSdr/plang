@@ -8,6 +8,7 @@ mod call_arguments;
 mod calls;
 mod control_flow;
 mod data_types;
+mod destructors;
 mod function_arguments;
 mod functions;
 mod impls;

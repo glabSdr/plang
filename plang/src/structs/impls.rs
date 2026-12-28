@@ -7,7 +7,7 @@
 use std::collections::HashMap;
 
 use crate::structs::definitions::StructDef;
-use crate::text::{is_ident, split_comment};
+use crate::text::{is_ident, is_word_boundary, split_comment, word_replace};
 
 /// A method defined inside an `impl` block.
 #[derive(Clone, Debug)]
@@ -150,7 +150,7 @@ pub fn parse_impl_blocks(source: &str) -> (Vec<ImplBlock>, String) {
 
 /// Convert the methods and constructors of impl blocks into regular function source lines.
 /// Methods get mangled name `StructName_method` and implicit `self: &StructName` first arg.
-/// `self.field` references in body are converted to bare `field` references,
+/// `self.field` references in body are converted to `__self_field`,
 /// which the existing struct field replacement will then handle.
 pub fn inject_methods_as_functions(impl_blocks: &[ImplBlock], struct_defs: &[StructDef]) -> String {
     let mut result = String::new();
@@ -193,7 +193,7 @@ pub fn inject_methods_as_functions(impl_blocks: &[ImplBlock], struct_defs: &[Str
                 if atype.is_empty() {
                     all_args.push(aname.clone());
                 } else {
-                    all_args.push(format!("{}: {}", aname, atype));
+                    all_args.push(format!("{}: {}", aname, replace_self_type(atype, &block.struct_name)));
                 }
             }
 
@@ -204,32 +204,28 @@ pub fn inject_methods_as_functions(impl_blocks: &[ImplBlock], struct_defs: &[Str
                 all_args.join(", ")
             ));
 
-            // Collect parameter names (excluding `self`) for collision detection.
-            let param_names: Vec<String> = method.args.iter()
-                .map(|(n, _)| n.clone())
-                .collect();
-
             let body = if method.is_constructor {
                 normalize_constructor_literal(&method.body, &block.struct_name)
             } else {
                 method.body.clone()
             };
             for body_line in &body {
-                // Replace `self.field` → bare `field` for each known field,
-                // but if `field` name collides with a parameter, use `__self_field` prefix.
-                let mut processed = body_line.clone();
+                // `Self` is the struct itself, except in the literal of a constructor.
+                let mut processed = if body_line == "Self {" {
+                    body_line.clone()
+                } else {
+                    replace_self_type(body_line, &block.struct_name)
+                };
+                // Replace `self.field` → `__self_field`, a name that cannot collide with
+                // arguments and locals.
                 if let Some(sd) = sdef {
                     for field in &sd.fields {
-                        let self_field = format!("self.{}", field.name);
-                        if processed.contains(&self_field) {
-                            if param_names.contains(&field.name) {
-                                // Collision: use unique prefix.
-                                let safe_name = format!("__self_{}", field.name);
-                                processed = processed.replace(&self_field, &safe_name);
-                            } else {
-                                processed = processed.replace(&self_field, &field.name);
-                            }
-                        }
+                        // Whole words only: `self.size` is not a part of `self.size_of()`.
+                        processed = word_replace(
+                            &processed,
+                            &format!("self.{}", field.name),
+                            &format!("__self_{}", field.name),
+                        );
                     }
                 }
 
@@ -272,6 +268,29 @@ pub fn inject_methods_as_functions(impl_blocks: &[ImplBlock], struct_defs: &[Str
         }
     }
 
+    result
+}
+
+/// Replace the word `Self` with the name of the struct, but not in quotes and comments.
+fn replace_self_type(line: &str, struct_name: &str) -> String {
+    let (code, _) = split_comment(line);
+    let mut result = String::new();
+    let mut quoted = None;
+    let mut copied = 0;
+    for (pos, ch) in code.char_indices() {
+        match quoted {
+            Some(open) if ch == open => quoted = None,
+            Some(_) => {}
+            None if ch == '"' || ch == '\'' => quoted = Some(ch),
+            None if code[pos..].starts_with("Self") && is_word_boundary(code, pos, pos + 4) => {
+                result.push_str(&line[copied..pos]);
+                result.push_str(struct_name);
+                copied = pos + 4;
+            }
+            None => {}
+        }
+    }
+    result.push_str(&line[copied..]);
     result
 }
 

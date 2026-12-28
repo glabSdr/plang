@@ -7,6 +7,8 @@
 
 /// Loops, conditions, `match` and closing braces.
 mod control_flow;
+/// The method `destroy`: removal of instances and checks after it.
+mod destructors;
 /// Function prologue and epilogue.
 mod functions;
 /// `use` of other files.
@@ -39,6 +41,7 @@ use crate::text::split_comment;
 use crate::types::{collect_defines, struct_field_directive_with_defines};
 use control_flow::ControlBlock;
 use output::TranspileResult;
+use destructors::DestroyedObject;
 use new_instances::Constructor;
 
 /// Names of arguments and locals paired with the registers that hold them.
@@ -88,6 +91,8 @@ pub struct Transpiler<'a> {
     current_local_map: RenameMap,
     local_var_count: usize,
     current_struct_params: Vec<(String, String)>, // (register, struct_type)
+    current_struct_locals: Vec<(String, String)>, // the same for `let p: Name = pointer`
+    destroyed_objects: Vec<DestroyedObject>,
 
     // Struct definition being parsed.
     in_struct: bool,
@@ -190,6 +195,10 @@ impl Transpiler<'_> {
             return;
         }
 
+        if self.in_function {
+            self.track_destroyed_objects(line);
+        }
+
         let rename_map = self.rename_map();
 
         let (raw_code_orig, raw_comment) = split_comment(line);
@@ -239,18 +248,25 @@ impl Transpiler<'_> {
     /// with memory operands.
     fn resolve_names(&self, text: &str, rename_map: &RenameMap) -> String {
         let renamed = rename_args(text, rename_map);
-        replace_struct_fields(&renamed, &self.current_struct_params, &self.shared.struct_defs, &self.shared.defines)
+        replace_struct_fields(
+            &renamed,
+            &self.current_struct_params,
+            &self.current_struct_locals,
+            &self.shared.struct_defs, &self.shared.defines)
     }
 
-    /// Struct type of `object` in a method call. `object` is an instance, or an argument
-    /// of type `&Name` given by its name or register. Arguments hide instances.
+    /// Struct type of `object` in a method call. `object` is an instance, or a
+    /// pointer in a local or argument, given by its name or register. Pointers hide instances.
     fn object_type(&self, object: &str) -> Option<String> {
-        let argument_type = self.current_arg_map
+        let pointer_type = self.current_local_map
             .iter()
+            .chain(&self.current_arg_map)
             .find(|(name, register)| name == object || register == object)
-            .and_then(|(_, register)| self.current_struct_params.iter().find(|(r, _)| r == register))
+            .and_then(|(_, register)| {
+                self.current_struct_locals.iter().chain(&self.current_struct_params).find(|(r, _)| r == register)
+            })
             .map(|(_, struct_name)| struct_name);
-        argument_type.or_else(|| self.shared.var_types.get(object)).cloned()
+        pointer_type.or_else(|| self.shared.var_types.get(object)).cloned()
     }
 
     /// Reserve the next free local register for `name`.

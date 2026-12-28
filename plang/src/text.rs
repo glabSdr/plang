@@ -8,24 +8,6 @@ pub fn is_ident(c: char) -> bool {
     c.is_ascii_alphanumeric() || c == '_'
 }
 
-/// Byte-level word boundary check for ASCII identifiers in potentially UTF-8 text.
-pub fn is_word_boundary_bytes(bytes: &[u8], start: usize, end: usize) -> bool {
-    if start > 0 {
-        let prev = bytes[start - 1];
-        // ASCII alphanumeric or underscore
-        if prev.is_ascii_alphanumeric() || prev == b'_' {
-            return false;
-        }
-    }
-    if end < bytes.len() {
-        let next = bytes[end];
-        if next.is_ascii_alphanumeric() || next == b'_' {
-            return false;
-        }
-    }
-    true
-}
-
 /// Checks that the candidate match at `start..end` in `line` sits on word
 /// boundaries — i.e. the character before `start` and after `end` (if any)
 /// are NOT identifier characters.
@@ -47,6 +29,12 @@ pub fn is_word_boundary(line: &str, start: usize, end: usize) -> bool {
     true
 }
 
+/// Returns true if the word at `start` follows a dot, as the field in `object.field`.
+/// The end of a range, `0..count`, does not count.
+pub fn is_after_dot(line: &str, start: usize) -> bool {
+    line[..start].ends_with('.') && !line[..start].ends_with("..")
+}
+
 /// Find a whole-word occurrence of `keyword` in `code`, returning its byte
 /// offset.  Skips matches inside identifiers.
 pub fn find_keyword(code: &str, keyword: &str) -> Option<usize> {
@@ -65,23 +53,56 @@ pub fn find_keyword(code: &str, keyword: &str) -> Option<usize> {
 /// Replace all whole-word occurrences of `from` with `to` in a line.
 pub fn word_replace(line: &str, from: &str, to: &str) -> String {
     let mut result = String::with_capacity(line.len());
-    let mut i = 0;
-    let bytes = line.as_bytes();
-
-    while i < bytes.len() {
-        let end = i + from.len();
-        if end <= bytes.len()
-            && &line[i..end] == from
-            && is_word_boundary(line, i, end)
-        {
+    let mut copied = 0;
+    for (start, _) in line.match_indices(from) {
+        let end = start + from.len();
+        if is_word_boundary(line, start, end) {
+            result.push_str(&line[copied..start]);
             result.push_str(to);
-            i = end;
-        } else {
-            result.push(bytes[i] as char);
-            i += 1;
+            copied = end;
         }
     }
+    result.push_str(&line[copied..]);
     result
+}
+
+/// Replace the words of a line that stand outside quotes. `replacement` gets a word and
+/// its position and returns the new text, or `None` to keep the word.
+pub fn replace_words<'a>(line: &str, replacement: impl Fn(&str, usize) -> Option<&'a str>) -> String {
+    let mut result = String::with_capacity(line.len());
+    let mut quote: Option<char> = None;
+    let mut pos = 0;
+    while let Some(ch) = line[pos..].chars().next() {
+        let is_word = quote.is_none() && is_ident(ch);
+        let length = if is_word {
+            line[pos..].find(|c| !is_ident(c)).unwrap_or(line.len() - pos)
+        } else {
+            ch.len_utf8()
+        };
+        let text = &line[pos..pos + length];
+        match quote {
+            Some(open) if ch == open => quote = None,
+            None if ch == '"' || ch == '\'' => quote = Some(ch),
+            _ => {}
+        }
+        let new_text = if is_word { replacement(text, pos) } else { None };
+        result.push_str(new_text.unwrap_or(text));
+        pos += length;
+    }
+    result
+}
+
+/// Returns true if the byte at `pos` stands inside a quoted text.
+pub fn is_quoted(line: &str, pos: usize) -> bool {
+    let mut quote: Option<char> = None;
+    for ch in line[..pos].chars() {
+        match quote {
+            Some(open) if ch == open => quote = None,
+            None if ch == '"' || ch == '\'' => quote = Some(ch),
+            _ => {}
+        }
+    }
+    quote.is_some()
 }
 
 /// Find a character in a string, skipping characters inside `[]` brackets.

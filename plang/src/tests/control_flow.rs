@@ -283,3 +283,48 @@ fn control_flow_if_truthiness() {
     assert!(output.contains("test rdi, rdi"), "single value should use test: {}", output);
     assert!(output.contains("jz"), "should jump to else on zero: {}", output);
 }
+
+#[test]
+fn struct_fields_in_conditions() {
+    let output = process_file("\
+struct S {
+    x: i64
+    y: i64
+    list: [i64; 4]
+}
+let n: i32 = 1
+fn f(s: &S, i: i64) {
+    if s.x > 1 {
+        i++
+    }
+    if s.list[i] == -1 || s.x == s.y {
+        i++
+    }
+    if s.y {
+        i++
+    }
+    if s.y == i {
+        i++
+    }
+    if [n] == 1 {
+        i++
+    }
+    match s.y {
+        2 => {
+            i++
+        }
+    }
+}
+");
+    for expected in [
+        "    cmp qword [rbx], 1\n    jle ",
+        "    cmp qword [rbx + 16 + rbp*8], -1\n    je ",
+        "    mov r11, [rbx]\n    cmp r11, [rbx + 8]\n    jne ",
+        "    cmp qword [rbx + 8], 0\n    jz ",
+        "    cmp [rbx + 8], rbp\n    jne ",
+        "    cmp [n], 1\n    jne ",
+        "    cmp qword [rbx + 8], 2\n",
+    ] {
+        assert!(output.contains(expected), "missing {:?}, got:\n{}", expected, output);
+    }
+}

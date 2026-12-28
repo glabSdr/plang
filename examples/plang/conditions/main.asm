@@ -1,5 +1,11 @@
 format ELF64 executable 3
 
+struc Limits
+    label .
+    .low dq ?
+    .high dq ?
+end struc
+
 segment readable writeable
 ; Conditions: `if`, `else if`, `else`, `||`, `&&`, arithmetic and truth tests.
 
@@ -31,6 +37,11 @@ db 0
 ; Print a zero-terminated string.
 
 
+
+
+limits Limits
+
+; Fields can be compared with constants, values and other fields.
 
 
 segment readable executable
@@ -121,8 +132,40 @@ compare:
     pop rbp
     pop rbx
     ret
+check_limits:
+    push rbx
+    push rbp
+    mov rbx, rdi
+    mov rbp, rsi
+    cmp qword [rbx], 3
+    jne .__or_body_16
+    mov r11, [rbx]
+    cmp r11, [rbx + 8]
+    jl .__else_14
+.__or_body_16:
+        mov rdi, edge
+        call print
+.__else_14:
+.__if_end_15:
+    cmp rbp, [rbx]
+    jle .__else_17
+    cmp rbp, [rbx + 8]
+    jge .__else_17
+        mov rdi, inside
+        call print
+.__else_17:
+.__if_end_18:
+.check_limits_epilogue:
+    pop rbp
+    pop rbx
+    ret
 entry _start
 _start:
+    mov qword [limits.low], 3
+    mov qword [limits.high], 8
+    mov rdi, limits
+    mov rsi, 5
+    call check_limits     ; inside
     mov rdi, -5
     call describe
     mov rdi, 0

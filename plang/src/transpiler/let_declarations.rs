@@ -4,6 +4,7 @@
 //! they also get a register that points to them. Other local values are kept in
 //! registers, global values become data lines.
 
+use super::new_instances::error_line;
 use super::{indent_of, RenameMap, Transpiler};
 use crate::data::{double_to_single_quotes, emit_array_data, transform_data_types};
 use crate::lowering::assignment::transform_assignment;
@@ -52,12 +53,14 @@ impl Transpiler<'_> {
 
         // ── Method call as value: `let val: u64 = x.get_v()` ──
         if self.emit_method_call_value(line, &name, &rename_args(&raw_value, rename_map)) {
+            self.remember_pointer_type(&name, &var_type);
             return true;
         }
 
         // ── Struct instantiation: `let s: StructName` ──
         // Always in data segment (structs live in memory).
-        if self.shared.struct_defs.iter().any(|s| s.name == var_type) {
+        let is_struct = self.shared.struct_defs.iter().any(|s| s.name == var_type);
+        if is_struct && raw_value.is_empty() {
             self.data_lines.push(format!("{} {}{}", name, var_type, comment_suffix));
             // Track variable type for method dispatch.
             self.shared.var_types.insert(name, var_type);
@@ -87,7 +90,9 @@ impl Transpiler<'_> {
         }
 
         let value = double_to_single_quotes(&self.resolve_names(&raw_value, rename_map));
-        if !self.in_function {
+        if !self.in_function && is_struct {
+            self.data_lines.push(error_line(&format!("{}: a global pointer to a struct needs the type i64", name)));
+        } else if !self.in_function {
             self.let_global_value(&name, &var_type, &value, &comment_suffix);
         } else if var_type == "str" {
             // String in function scope: global buffer plus a pointer to it.
@@ -96,8 +101,19 @@ impl Transpiler<'_> {
             self.bind_pointer_local(line, &name, &comment_suffix);
         } else {
             self.let_register_value(line, &name, &value, &comment_suffix);
+            self.remember_pointer_type(&name, &var_type);
         }
         true
+    }
+
+    /// `let name: Name = value`: the local `name` holds the address of a struct `Name`.
+    fn remember_pointer_type(&mut self, name: &str, var_type: &str) {
+        if !self.shared.struct_defs.iter().any(|s| s.name == var_type) {
+            return;
+        }
+        if let Some((_, register)) = self.current_local_map.iter().rev().find(|(local, _)| local == name) {
+            self.current_struct_locals.push((register.clone(), var_type.to_string()));
+        }
     }
 
     /// Start a struct literal: `let name: Type {`. Its fields follow on the next lines.

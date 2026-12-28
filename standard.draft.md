@@ -1092,7 +1092,7 @@ Source is processed **line by line**. Functions and data labels MAY be used befo
 | Opening `{` | MUST end the line that starts the block |
 | Closing `}` | MUST stand on its own line, except `} else {` and `} else if … {` |
 | Number | any fasm2 form: `10`, `-4`, `0xFF`, `0FFh`, `101b`, `1_000` |
-| Character | `'A'`, passed to fasm2 as a number. It MUST NOT be the name of an argument or local [D24] |
+| Character | `'A'`, passed to fasm2 as a number |
 | String | `"text"` or `'text'` |
 
 ### Escape sequences
@@ -1133,7 +1133,7 @@ Names starting with `__` are reserved for the transpiler (section 15).
 | `l2` | `r9` | 6th argument, 2nd local |
 | `l0` | `r11` | 4th local, temporary in conditions |
 
-Plang names are replaced wherever they occur as whole words, including inside inline assembly. Native register names MAY also be used in inline assembly.
+Plang names are replaced wherever they occur as whole words, including inside inline assembly. Text in quotes is never changed. Native register names MAY also be used in inline assembly.
 
 ### Allocation
 
@@ -1939,11 +1939,33 @@ move_to:
     ret
 ```
 
-- `p.field` and the bare name `field` are equivalent. Locals and arguments MUST NOT have the name of a field used in the same function [D22]. The only exception is a method argument combined with `self.field`.
+- The bare name `field` MAY be used instead of `p.field`. If several `&Name` arguments have the field, it belongs to the first of them. A local or argument with the same name hides the bare name, but not `p.field`, `self.field` or `[instance.field]`.
 - `field[index]` becomes `byte [reg + offset + index]` for byte arrays and `[reg + offset + index*size]` for wider ones. The index is one register or constant.
 - Only 8-byte fields and elements can be read and written reliably. Elements of byte arrays can be written, and copied to other bytes, but not read into a register. Other sizes: [D14].
-- A field used in a condition MUST first be loaded into a register [D16].
-- Two `&Name` arguments of one function MUST NOT have field names in common [D17].
+- An 8-byte field MAY be used in a condition or as the value of `match`: `if p.x > 1` becomes `cmp qword [rbx], 1`. A comparison of two memory operands goes through `r11` and destroys the fourth local. Narrower fields: [D14].
+- A function MAY have several `&Name` arguments, also of the same struct.
+
+**Through a local pointer.** A local with a struct as its type and a value holds the address of an instance:
+
+```rust
+fn next(p: &Point, q: &Point) {
+    let c: Point = q
+    ret0 = c.y
+    p.x = c.y
+}
+```
+```asm
+    mov r8, rbp
+    mov rax, [r8 + 8]
+    mov rax, [r8 + 8]
+    mov [rbx], rax
+```
+
+- The value is an operand, `&instance`, or a method call that returns a pointer: `let c: Point = object.method(args)`. Methods can be called on `c`.
+- The fields need the name of the pointer: `c.field`, not `field`.
+- The pointer takes one of the 4 registers for locals and is not kept across calls.
+- Without a value, `let c: Point` creates an instance (section 12.2). `let c: Point = Point.new()` creates an instance as well (section 13.3).
+- Outside functions, a pointer is declared as `let c: i64 = instance` and gives no access to fields. A struct as its type stops the assembler with a message.
 
 An instance is passed as `move_to(p, 1)` or `move_to(&p, 1)`; the output is the same.
 
@@ -1998,7 +2020,9 @@ Counter_add:
 - A method `m` of `Name` becomes the function `Name_m`. The object is its first argument, so a method has at most 5 of its own.
 - `self` is implicit and MUST NOT appear in the argument list [D18].
 - `self.field` follows the rules of section 12.4.
+- Inside an `impl` block, `Self` is the name of the struct: `other: &Self`, `let t: Self = …`, `Self.new(args)`.
 - A struct MAY have several `impl` blocks. An `impl` block MUST contain only methods.
+- Two method names are reserved: `new` for the constructor (section 13.3) and `destroy` for the destructor (section 13.4).
 
 ### 13.2 Method calls
 
@@ -2117,7 +2141,7 @@ p Size
 
 | Field value | Meaning |
 |---|---|
-| `5`, `'c'`, `name` | constant, argument, local, register or label address |
+| `5`, `'c'`, `name` | constant, `define`, argument, local, register or label address. The name of a type, as in `size: u64`, is not a value |
 | `self.other`, `[label]` | value read from memory |
 | `a + b` | expression with one operator (section 9) |
 | `&label` | address of a label |
@@ -2130,6 +2154,67 @@ p Size
 - Array fields are filled last, with `rep stos`. This overwrites `rax`, `rcx` and `rdi`.
 
 **Mistakes** that the transpiler recognizes stop the assembler with a message: a struct without `new`, a different declared type, too many arguments, an unknown field, or a wrong value for an array field. The number of arguments is otherwise not checked.
+
+### 13.4 Destructor `destroy`
+
+```rust
+struct Handle {
+    fd: i64
+    flags: i64
+}
+impl Handle {
+    fn destroy(code: i64) {
+        self.fd += code
+        return self.fd
+    }
+}
+let h: Handle
+fn main() {
+    h.destroy(3)
+    os.exit(0)
+}
+```
+```asm
+    mov rdi, h
+    mov rsi, 3
+    call Handle_destroy
+```
+```asm
+Handle_destroy:
+    push rbx
+    push rbp
+    mov rbx, rdi
+    mov rbp, rsi
+    add [rbx], rbp
+        mov rax, [rbx]
+    jmp .Handle_destroy_epilogue
+.Handle_destroy_epilogue:
+    push rax
+    mov rdi, rbx
+    mov rcx, 16
+    xor rax, rax
+    rep stosb
+    pop rax
+    pop rbp
+    pop rbx
+    ret
+```
+
+`destroy` contains the final logic of a struct. It is an ordinary method: the body is arbitrary, it takes up to 5 arguments, MAY return values, and is called in any of the forms of section 13.2. Two things are added.
+
+**The memory is cleared.** When `destroy` returns, on every path, all bytes of the instance are filled with zeros. `ret0` and `ret1` are kept. The memory itself is static and stays reserved. A destructor that ends the program with `os.exit` or `panic` does not clear anything.
+
+**The name is removed.** After `object.destroy(args)`, the name MUST NOT be used again in the same block or in blocks inside it. Any use, including a second `destroy`, stops the assembler with a message. The check follows the text of one function, so these cases are the responsibility of the program:
+
+- use after the end of the block, for example after an `if` whose branch destroyed the object;
+- the next pass of a loop, if the object was declared outside the loop;
+- use in other functions, or through another pointer to the object.
+
+In these cases the program sees an instance filled with zeros, and a second `destroy` runs the body again.
+
+`destroy` is never called automatically, neither at the end of a block nor at the end of the program. An instance declared with `Name.new(args)` inside a loop or function is created again when its declaration is reached, also after `destroy`.
+
+Calling `destroy` for a struct without this method stops the assembler with a message.
 
 ## 14. Inline assembly
 
@@ -2168,6 +2253,7 @@ pop r8
 | `_start` | `main` |
 | `Name_method` | method of an `impl` block |
 | `Name_new` | constructor `new` of an `impl` block |
+| `Name_destroy` | destructor `destroy` of an `impl` block |
 | `__name_len` | length of the byte data `name` |
 | `__anon_str_N` | `&"text"` in a struct literal or an argument of `new` |
 | `__panic_str_N` | text of `panic` |
@@ -2197,8 +2283,6 @@ These are the most dangerous: the program can assemble and run.
 | D15 | `u8` fields in a global literal | a zero byte is inserted after the field, so later offsets are wrong | set fields inside a function |
 | D18 | `fn m(self, n: i64)` in `impl` | `self` is counted twice and all arguments shift by one | `fn m(n: i64)` |
 | D21 | `g(r1, r0)`, `return ret1, ret0` | the first move overwrites the source of the second | copy one value to a local first |
-| D22 | a local with the name of a field, then `self.x`, `p.x` or `[p.x]`; an argument with the name of a field, then `p.x` or `[p.x]` | the field name is replaced by the register of the local or argument. Some cases fail to assemble, others do not | different names |
-| D24 | `'b'` in a function that has an argument or local `b` | names are replaced inside quotes as well, giving `'rbp'` | the character code, or another name |
 
 ### Rejected by the assembler
 
@@ -2214,8 +2298,6 @@ These are the most dangerous: the program can assemble and run.
 | D12 | `ret0 = f(x)`, `let v = f(x)` | passed on as an operand of `mov` | `f(x)`, then `ret0` |
 | D14 | reading an element of a byte array, `ret0 = data[i]`, or a narrow field by name, `ret0 = [p.tag]` | operand sizes do not match | `movzx` with an explicit address |
 | D15 | method call on, or address of, a global literal | the object label is undefined | `let p: Name = Name.new()` |
-| D16 | `if self.x > 1` | no operand size, or two memory operands | `ret0 = self.x`, then `if ret0 > 1` |
-| D17 | `q.x` when `p` and `q` share a field name | replaced twice | separate functions |
 | D23 | `x += 1 // text`, `x++ // text`, `panic("…") // text` | the comment is taken as part of the statement, or the statement is not recognized | the comment on its own line |
 
 ### Forms that do not exist
@@ -2251,13 +2333,14 @@ param       = NAME [ ":" type ]
 
 statement   = local_let | assign | incdec | call | syscall | panic | return
             | if | loop | for | match | "break" NL | "continue" NL | FASM_LINE NL
-local_let   = "let" NAME [ ":" type ] "=" ( expr | method_call | NAME ".len()" ) NL
+local_let   = "let" NAME ":" ( NAME | "Self" ) "=" ( operand | method_call ) NL
+            | "let" NAME [ ":" type ] "=" ( expr | method_call | NAME ".len()" ) NL
             | "let" NAME ":" "str" "=" STRING NL
             | "let" NAME ":" array [ "=" "[" constant ";" NUMBER "]" ] NL
             | instance
 instance    = "let" NAME ":" NAME NL
             | "let" NAME ":" NAME "{" NL { NAME ":" value [","] NL } "}" NL
-            | "let" NAME [ ":" NAME ] "=" NAME ".new(" [ new_arg { "," new_arg } ] ")" NL
+            | "let" NAME [ ":" NAME ] "=" ( NAME | "Self" ) ".new(" [ new_arg { "," new_arg } ] ")" NL
 new_arg     = operand | "&" STRING | NAME ".len()"
 assign      = target "=" expr NL
             | operand ( "+=" | "-=" | "*=" | "&=" | "|=" | "^=" ) operand NL

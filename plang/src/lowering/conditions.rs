@@ -3,6 +3,9 @@
 //! Parses comparisons, `||`, `&&` and `a..b` ranges, and emits `cmp`/`test` followed
 //! by the matching conditional jump.
 
+use crate::registers::is_custom_register;
+use crate::text::is_ident;
+
 /// Parse a comparison condition like `x == 5`, `r0 > 10`, `a != b`.
 /// Returns (lhs, operator, rhs).
 pub fn parse_condition(cond: &str) -> Option<(String, String, String)> {
@@ -74,6 +77,48 @@ pub fn parse_arithmetic_operand(operand: &str) -> Option<(String, char, String)>
     None
 }
 
+/// Emit `cmp lhs, rhs`. Two memory operands are compared through `r11`. A struct field
+/// compared with a constant gets the size `qword`, because its address has none.
+pub fn emit_compare(indent: &str, lhs: &str, rhs: &str) -> Vec<String> {
+    if is_memory(lhs) && is_memory(rhs) {
+        return vec![format!("{}mov r11, {}", indent, lhs), format!("{}cmp r11, {}", indent, rhs)];
+    }
+    let needs_size = is_register_address(lhs) && !is_register(rhs);
+    vec![format!("{}cmp {}{}, {}", indent, if needs_size { "qword " } else { "" }, lhs, rhs)]
+}
+
+/// Returns true for `[address]` without a size in front.
+fn is_memory(operand: &str) -> bool {
+    operand.starts_with('[') && operand.ends_with(']')
+}
+
+/// Returns true for an address made of registers and numbers only, such as
+/// `[rbx + 8 + r9*8]`. A label in the address would bring its own size.
+fn is_register_address(operand: &str) -> bool {
+    is_memory(operand)
+        && operand
+            .split(|c| !is_ident(c))
+            .filter(|word| !word.is_empty())
+            .all(|word| is_register(word) || word.bytes().all(|b| b.is_ascii_digit()))
+}
+
+/// Returns true for the name of a general purpose register of any size, or its plang name.
+fn is_register(word: &str) -> bool {
+    const NAMES: &[&str] = &[
+        "rax", "rbx", "rcx", "rdx", "rsi", "rdi", "rbp", "rsp",
+        "eax", "ebx", "ecx", "edx", "esi", "edi", "ebp", "esp",
+        "ax", "bx", "cx", "dx", "si", "di", "bp", "sp",
+        "al", "bl", "cl", "dl", "ah", "bh", "ch", "dh", "sil", "dil", "bpl", "spl",
+    ];
+    let is_numbered = || {
+        word.strip_prefix('r')
+            .map(|rest| rest.trim_end_matches(['b', 'w', 'd']))
+            .and_then(|number| number.parse::<u8>().ok())
+            .is_some_and(|number| (8..16).contains(&number))
+    };
+    NAMES.contains(&word) || is_custom_register(word) || is_numbered()
+}
+
 /// Emit code for a single comparison condition, handling arithmetic operands.
 /// Returns the lines to push to code_lines (cmp + conditional jump).
 pub fn emit_condition_code(
@@ -99,19 +144,17 @@ pub fn emit_condition_code(
             lines.push(format!("{}{} r11, {}", indent, arith_instr, a_rhs));
             lines.push(format!("{}cmp r11, {}", indent, rhs));
         } else {
-            lines.push(format!("{}cmp {}, {}", indent, lhs, rhs));
+            lines.extend(emit_compare(indent, &lhs, &rhs));
         }
         lines.push(format!("{}{} {}", indent, jmp_instr, jump_label));
     } else {
-        // Single value: test + jz/jnz
-        let val_r = cond_str.to_string();
-        if invert {
-            lines.push(format!("{}test {}, {}", indent, val_r, val_r));
-            lines.push(format!("{}jz {}", indent, jump_label));
+        // Single value: true if it is not zero.
+        if is_memory(cond_str) {
+            lines.extend(emit_compare(indent, cond_str, "0"));
         } else {
-            lines.push(format!("{}test {}, {}", indent, val_r, val_r));
-            lines.push(format!("{}jnz {}", indent, jump_label));
+            lines.push(format!("{}test {}, {}", indent, cond_str, cond_str));
         }
+        lines.push(format!("{}{} {}", indent, if invert { "jz" } else { "jnz" }, jump_label));
     }
 
     lines

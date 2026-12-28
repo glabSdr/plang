@@ -4,7 +4,7 @@
 //! which registers carry arguments, locals and saved values, and renames registers
 //! and named arguments inside a line.
 
-use crate::text::{is_word_boundary, is_word_boundary_bytes};
+use crate::text::{is_after_dot, replace_words};
 
 /// Register name mappings (longest-first to avoid prefix collisions).
 pub const REGISTER_MAP: &[(&str, &str)] = &[
@@ -41,78 +41,23 @@ pub fn is_custom_register(word: &str) -> bool {
 }
 
 /// Replace all whole-word occurrences of custom register names in a string.
+/// Text in quotes stays unchanged.
 pub fn rename_registers(line: &str) -> String {
-    let mut result = String::with_capacity(line.len());
-    let mut i = 0;
-    let bytes = line.as_bytes();
-
-    while i < bytes.len() {
-        // Skip non-ASCII bytes (UTF-8 multi-byte chars can't be register names).
-        if bytes[i] > 127 {
-            // Find the full UTF-8 character and copy it.
-            let ch_len = if bytes[i] & 0xE0 == 0xC0 { 2 }
-            else if bytes[i] & 0xF0 == 0xE0 { 3 }
-            else if bytes[i] & 0xF8 == 0xF0 { 4 }
-            else { 1 };
-            let end = (i + ch_len).min(bytes.len());
-            result.push_str(&line[i..end]);
-            i = end;
-            continue;
-        }
-
-        let mut matched = false;
-
-        for &(from, to) in REGISTER_MAP {
-            let from_bytes = from.as_bytes();
-            let end = i + from_bytes.len();
-            if end <= bytes.len()
-                && &bytes[i..end] == from_bytes
-                && is_word_boundary_bytes(bytes, i, end)
-            {
-                result.push_str(to);
-                i = end;
-                matched = true;
-                break;
-            }
-        }
-
-        if !matched {
-            result.push(bytes[i] as char);
-            i += 1;
-        }
-    }
-
-    result
+    replace_words(line, |word, _| {
+        REGISTER_MAP.iter().find(|(from, _)| *from == word).map(|(_, to)| *to)
+    })
 }
 
-/// Replace argument names with their mapped register names (whole-word).
-/// Uses the same word-boundary logic as `rename_registers`.
+/// Replace argument names with their mapped register names (whole-word). A name after a
+/// dot is a field or label and stays unchanged, as does text in quotes.
 pub fn rename_args(line: &str, arg_map: &[(String, String)]) -> String {
     if arg_map.is_empty() {
         return line.to_string();
     }
-    let mut result = String::with_capacity(line.len());
-    let mut i = 0;
-    let bytes = line.as_bytes();
-
-    while i < bytes.len() {
-        let mut matched = false;
-        for (from, to) in arg_map {
-            let from_bytes = from.as_bytes();
-            if i + from_bytes.len() <= bytes.len()
-                && &bytes[i..i + from_bytes.len()] == from_bytes
-                && is_word_boundary(line, i, i + from_bytes.len())
-            {
-                result.push_str(to);
-                i += from_bytes.len();
-                matched = true;
-                break;
-            }
+    replace_words(line, |word, start| {
+        if is_after_dot(line, start) {
+            return None;
         }
-        if !matched {
-            result.push(bytes[i] as char);
-            i += 1;
-        }
-    }
-    result
+        arg_map.iter().find(|(from, _)| from == word).map(|(_, to)| to.as_str())
+    })
 }

@@ -44,7 +44,27 @@ fn compare(a: i64, b: i64) {
     }
 }
 
+struct Limits {
+    low: i64
+    high: i64
+}
+
+let limits: Limits
+
+// Fields can be compared with constants, values and other fields.
+fn check_limits(l: &Limits, n: i64) {
+    if l.low != 3 || l.low >= l.high {
+        print(edge)
+    }
+    if n > l.low && n < l.high {
+        print(inside)
+    }
+}
+
 fn main() {
+    [limits.low] = 3
+    [limits.high] = 8
+    check_limits(limits, 5)     // inside
     describe(-5)
     describe(0)
     describe(9)

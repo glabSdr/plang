@@ -8,8 +8,8 @@ struct Membox {
 impl Membox {
     fn new() {
         Self {
-            length: u64
-            size: u64
+            length: 0
+            size: MEMBOX_SIZE
             data: [0; MEMBOX_SIZE]
         }
     }
@@ -26,15 +26,28 @@ impl Membox {
 
 
     fn alloc(size: u64) {
-        is_it_possible_to_alloc_or_panic()
+        is_it_possible_to_alloc_or_panic(size)
         ret0 = self.length
         self.length += size
 
         return ret0
     }
 
+    // Copy `count` bytes inside of `data`. The areas must not overlap.
+    fn copy(to: u64, from: u64, count: u64) {
+        loop {
+            if count == 0 {
+                break
+            }
+            self.data[to] = self.data[from]
+            to++
+            from++
+            count--
+        }
+    }
+
     fn is_it_possible_to_free_or_panic (start: u64, size: u64) {
-        if start + size > self.size || size > self.length {
+        if start + size > self.length {
             panic("Out of dynamic space!")
         }
 
@@ -42,30 +55,27 @@ impl Membox {
     }
 
     fn free(start: u64, size: u64) {
-        is_it_possible_to_free_or_panic()
-        let to: u64 = start + size
-        let pointer_to_free: u64 = start;
-        let pointer_to_data: u64 = to + 1;
+        is_it_possible_to_free_or_panic(start, size)
+
+        // Move the data after the block to its place.
+        let to: u64 = start
+        let from: u64 = start + size
         loop {
-            self.data[pointer_to_free] = self.data[pointer_to_data]
-
-            pointer_to_free++
-            pointer_to_data++
-
-            if pointer_to_data == self.length {
+            if from >= self.length {
                 break
             }
+            self.data[to] = self.data[from]
+            to++
+            from++
         }
 
-        let number_of_bytes = self.length - to
-        if number_of_bytes < size {
-            loop {
-                pointer_to_free++
-                self.data[pointer_to_free] = 0;
-                if pointer_to_free == to {
-                    break
-                }
+        // Clear the space that became free at the end.
+        loop {
+            if to >= self.length {
+                break
             }
+            self.data[to] = 0
+            to++
         }
 
         self.length -= size

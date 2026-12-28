@@ -11,7 +11,7 @@ The program can assemble and run, but does the wrong thing. Highest priority.
 - [ ] **D18** Explicit `self` in a method, `fn m(self, n: i64)`, shifts all arguments by one. The README uses this form. *Suggested: accept and skip `self`.*
 - [ ] **D3** `arg = value` and `rcx = value` are emitted as they are, and fasm2 redefines the register name for the whole program. *Expected: `mov`.*
 - [ ] **D14** Fields and elements narrower than 8 bytes are written and read as 8 bytes, which damages the data after them. *Expected: access by the size of the field type.*
-- [ ] **D22** A local or argument with the name of a field replaces the field in `self.x`, `p.x` and `[p.x]`.
+- [x] **D22** A local or argument with the name of a field replaces the field in `self.x`, `p.x` and `[p.x]`.
 - [ ] **D8** `c = a - c` overwrites the right operand first and gives 0.
 - [ ] **D9** `/` and `%` give wrong results for a negative dividend: `rdx` is cleared. *Expected: `cqo`.*
 - [ ] **D13** `os.exit(ret0)`: the call number overwrites `rax` before the argument is read. *Expected: load `rax` last.*
@@ -19,7 +19,7 @@ The program can assemble and run, but does the wrong thing. Highest priority.
 - [ ] **D6** `let n = s.len()` for a data label also counts the data after the string. *Expected: use `__s_len`.*
 - [ ] **D15** A zero byte is inserted after `u8` fields of global literals, so later offsets are wrong.
 - [x] **D20** `&"text"` in `new()`: solved by compiling `new` to a function.
-- [ ] **D24** Names are replaced inside quotes: `'b'` becomes `'rbp'` if there is an argument `b`.
+- [x] **D24** Names were replaced inside quotes: `'b'` becomes `'rbp'` if there is an argument `b`.
 - [ ] `u64` values are compared as signed, so values from 2^63 up count as negative. *Expected: `jb`, `ja`, `jbe`, `jae` for unsigned types. Types of locals must be tracked for this.*
 - [ ] Unsigned `/` and `%` also use `idiv`. *Expected: `div` for unsigned types.*
 - [ ] Locals (`r8`–`r11`) are not preserved across function calls. *Decide: save them automatically or keep this as a rule.*
@@ -34,13 +34,13 @@ The program can assemble and run, but does the wrong thing. Highest priority.
 - [ ] **D12** The result of a function cannot be used as a value: `ret0 = f(x)`, `let v = f(x)`.
 - [ ] **D11** `match` arms: nested `if`, `loop`, `for` and `match` close the arm too early. Single-line arms do not support assignments, `++`, `return`, `break`, `os.*` or calls with arguments.
 - [ ] **D15** The result of a global literal has no label of its own, so methods and passing by address do not work.
-- [ ] **D16** A struct field in a condition: `if self.x > 1`.
+- [x] **D16** A struct field in a condition: `if self.x > 1`.
 - [ ] **D14** Reading an element of a byte array or a narrow field into a register. *Expected: `movzx` or `movsx`.*
 - [ ] **D10** Only one `||` or `&&` per condition, and no `&&` in `else if`.
 - [ ] **D23** A comment on the same line as a compound assignment, `++`, `--` or `panic("…")`.
 - [ ] **D4** Expressions in `return a + b` and `ret0 += b + 1`.
 - [x] **D19** `self.method()` and `argument.method()`.
-- [ ] **D17** Two struct pointer arguments with a field name in common.
+- [x] **D17** Two struct pointer arguments with a field name in common.
 - [ ] **D7** `field++` and `[a]++`: the operand size is missing.
 - [ ] **D2** A `define` name as the array length in `let`. Without a value, the declaration even disappears without an error.
 - [ ] **D1** A single quote inside a string: `"it's"`.
@@ -53,7 +53,10 @@ The program can assemble and run, but does the wrong thing. Highest priority.
 
 ### 3.1 Deleting a variable or a struct instance
 
-**Status: requested, not designed in detail.** Today a name declared with `let` exists until the end of the function, and its register is never released. Together with D5 this limits a function to 4 locals in total, not 4 at a time. Struct instances, arrays and strings stay in the data segment for the whole run.
+- [x] **Structs:** `object.destroy(args)` runs the final logic, fills the memory with zeros and removes the name until the end of the block. See section 13.4 of the standard.
+- [ ] **Variables:** not designed in detail, see below.
+
+Today a local value declared with `let` exists until the end of the function, and its register is never released. Together with D5 this limits a function to 4 locals in total, not 4 at a time.
 
 Proposed syntax (`drop` is a working name):
 
@@ -68,27 +71,25 @@ let b = 6       // may use the same register
 |---|---|
 | Local value | the register is released and the name removed; no instruction is emitted |
 | Local string or array | the pointer register is released; the data stays in the data segment |
-| Struct instance | the name can no longer be used; the memory is handled as decided below |
 | Argument, global value | not allowed at first |
 
 - [ ] Agree on the keyword and the rules above.
 - [ ] Replace the counter `local_var_count` with a set of free registers (`allocate_local` in `plang/src/transpiler/mod.rs`).
-- [ ] Remove the name from `current_local_map`, and from `var_types` for structs.
-- [ ] Report an error when a deleted name is used, deleted twice or was never declared.
-- [ ] Define deletion inside blocks. *Suggested: only in the block that contains the `let`; otherwise the name would exist or not depending on the path taken.*
+- [ ] Remove the name from `current_local_map`.
+- [ ] Report an error when a deleted name is used, deleted twice or was never declared. The check for structs is in `plang/src/transpiler/destructors.rs`.
 - [ ] Forbid deleting the counter of a running `for`.
-- [ ] Add the examples `drop_variable` (more than 4 locals in sequence) and `drop_struct`.
+- [ ] Add the example `drop_variable` (more than 4 locals in sequence).
 - [ ] Describe it in the standard and add it to the grammar and the reserved words.
 
 Open questions:
 
-1. **What happens to the memory of a struct?** Instances are static, so there is nothing to give back to the system. Options: only forget the name; also fill the memory with zeros; or add dynamic instances in `Membox` and free them there. The last one gives real deletion, but needs a working `core` (section 5) and a way to create instances at run time.
-2. **Should names be deleted automatically at the end of a block?** That would add block scopes and make most explicit deletions unnecessary.
-3. **Should a struct be able to define its own cleanup method**, called on deletion?
+1. **Should names be deleted, and `destroy` be called, automatically at the end of a block?** That would add block scopes and make most explicit deletions unnecessary.
+2. **Should the memory of a destroyed struct be reused?** Instances are static, so it stays reserved. Real release needs instances in `Membox` or on the stack.
 
 ### 3.2 Other features
 
 - [ ] `while`
+- [ ] Taking both results of a call: `ret0, ret1 = f(x)`. Until then: `f(x)`, then `ret0` and `ret1`
 - [ ] `/=`, `%=`, `<<=`, `>>=`
 - [ ] `!x` and parentheses in conditions; expressions with several operators
 - [x] `new` with arguments for global instances: `let p: Point = Point.new(1, 2)`
@@ -98,7 +99,7 @@ Open questions:
 - [ ] Nested structs
 - [ ] Indexing of arrays outside structs: `buf[i]`
 - [ ] Ranges and alternatives in `match` patterns
-- [ ] `pub use` (used in `core/mod.p`)
+- [ ] `pub use`
 - [ ] `else` on its own line after `}`
 - [ ] Block scopes
 - [ ] More than 6 arguments
@@ -118,11 +119,16 @@ Open questions:
 Checked by using each file from a small program.
 
 - [x] `core/dynamic_space.p` assembles, and `new` and `alloc` work. The program has to define `DynamicSpaceMaxNumber`.
-- [ ] `core/dynamic_space.p`: `alloc` does not fill `sizes` and does not check the limit `DynamicSpaceMaxNumber`; the other methods are commented out.
-- [ ] `core/table_core.p` does not assemble. It relies on features from sections 2 and 3, and the instance name `ds` is a fasm2 directive.
-- [ ] `core/mod.p` does not work, because it consists of `pub use` lines.
-- [ ] `core/membox.p` assembles, but `new` sets `length` and `size` to the type name `u64` instead of a value, and the checks `is_it_possible_to_…_or_panic()` are called without their arguments.
-- [ ] `core/print.p` and `core/finish.p` work. Add examples for them.
+- [x] `core/dynamic_space.p`: `alloc` fills `sizes`; `free` releases the block in `membox` and corrects the addresses in `map`.
+- [x] `core/dynamic_space.p`: `alloc` checks the limit `DynamicSpaceMaxNumber` and uses the lowest free index, also of freed blocks.
+- [x] `core/table_core.p` works: `new`, `get_row_start`, `sized_copy`, `resize`. See the example `core_table`.
+- [x] `core/table_core.p`: `destroy` frees the block. A second `destroy` and `resize` of a destroyed table end with `panic`.
+- [ ] `core/table_core.p`: the number of bytes per cell is always 1.
+- [x] `core/membox.p`: `Membox.new()` sets `length` to 0 and `size` to `MEMBOX_SIZE`; it used the type name `u64` as a value.
+- [x] `core/membox.p`: `free` lost the first byte after the freed block and crashed on the last block. It now also refuses blocks beyond the allocated data.
+- [x] `core/membox.p`: `alloc` and `free` pass their arguments to the checks.
+- [ ] `core/membox.p`: `free` moves the data after the block, so addresses returned by earlier `alloc` calls become wrong. Use `DynamicSpace.free`, which corrects its `map`.
+- [x] `core/print.p` and `core/finish.p` work, see the example `core_table`.
 - [ ] `collection/` and `std/` contain only empty files.
 
 ## 6. Code, documentation and repository
@@ -136,8 +142,8 @@ Checked by using each file from a small program.
 
 ## Suggested order
 
-1. **D18, D3, D8, D9, D13, D21, D23, D24:** small, independent fixes.
-2. **D14, D22, D16, D7, D17:** together, as they all concern how fields are resolved.
+1. **D18, D3, D8, D9, D13, D21, D23:** small, independent fixes.
+2. **D14, D7:** together, as both concern how fields are resolved.
 3. **D5 and section 3.1:** together, as both change how locals get their registers.
 4. **D11, D12, D10:** needed for most real programs.
 5. **`core`**, once the language supports what it uses.

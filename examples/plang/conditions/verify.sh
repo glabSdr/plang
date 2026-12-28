@@ -3,6 +3,7 @@
 cd "$(dirname "$0")" || exit 1
 
 expected=$(cat <<'END'
+inside
 negative
 zero
 small

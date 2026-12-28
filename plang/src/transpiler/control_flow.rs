@@ -6,7 +6,7 @@
 use super::Transpiler;
 use crate::lowering::assignment::transform_assignment;
 use crate::lowering::calls::transform_call;
-use crate::lowering::conditions::{emit_condition_code, parse_range, split_and_condition, split_or_condition};
+use crate::lowering::conditions::{emit_compare, emit_condition_code, parse_range, split_and_condition, split_or_condition};
 use crate::registers::rename_registers;
 
 /// Tracks nested control flow blocks (loops, if/else, match, for).
@@ -341,7 +341,7 @@ impl Transpiler<'_> {
                     } else {
                         // Compare value with pattern.
                         let pat_r = rename_registers(pattern);
-                        self.code_lines.push(format!("{}cmp {}, {}", indent, val, pat_r));
+                        self.code_lines.extend(emit_compare(indent, &val, &pat_r));
                         self.code_lines.push(format!("{}jne {}", indent, next_arm_label));
                     }
 

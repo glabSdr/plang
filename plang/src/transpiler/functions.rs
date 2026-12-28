@@ -99,6 +99,7 @@ impl Transpiler<'_> {
                     }
                 }
                 self.code_lines.push(format!("{}:", epilogue_label));
+                self.emit_instance_removal();
                 for i in (0..self.current_fn_saved_regs).rev() {
                     self.code_lines.push(format!("    pop {}", CALLEE_SAVED_REGS[i]));
                 }
@@ -118,6 +119,8 @@ impl Transpiler<'_> {
         self.current_arg_map.clear();
         self.current_local_map.clear();
         self.current_struct_params.clear();
+        self.current_struct_locals.clear();
+        self.destroyed_objects.clear();
         self.current_fn_saved_regs = 0;
         self.local_var_count = 0;
     }
