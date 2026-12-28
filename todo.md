@@ -121,14 +121,17 @@ Checked by using each file from a small program.
 - [x] `core/dynamic_space.p` assembles, and `new` and `alloc` work. The program has to define `DynamicSpaceMaxNumber`.
 - [x] `core/dynamic_space.p`: `alloc` fills `sizes`; `free` releases the block in `membox` and corrects the addresses in `map`.
 - [x] `core/dynamic_space.p`: `alloc` checks the limit `DynamicSpaceMaxNumber` and uses the lowest free index, also of freed blocks.
-- [x] `core/table_core.p` works: `new`, `get_row_start`, `sized_copy`, `resize`. See the example `core_table`.
+- [x] `core/table_core.p` works: `new`, `get_row_start`, `sized_copy`, `resize`. See `examples/core/table_core`.
 - [x] `core/table_core.p`: `destroy` frees the block. A second `destroy` and `resize` of a destroyed table end with `panic`.
+- [ ] `core/dynamic_space.p`: only one `DynamicSpace` per program is possible, because all of them share `membox`. *Suggested: a pointer to a `Membox` as a field.*
+- [ ] `core/dynamic_space.p`: the field `length` is not used.
+- [ ] `core/finish.p`: `panic(name)` writes to stdout, but `panic("text")` of the language to stderr.
 - [ ] `core/table_core.p`: the number of bytes per cell is always 1.
 - [x] `core/membox.p`: `Membox.new()` sets `length` to 0 and `size` to `MEMBOX_SIZE`; it used the type name `u64` as a value.
 - [x] `core/membox.p`: `free` lost the first byte after the freed block and crashed on the last block. It now also refuses blocks beyond the allocated data.
 - [x] `core/membox.p`: `alloc` and `free` pass their arguments to the checks.
 - [ ] `core/membox.p`: `free` moves the data after the block, so addresses returned by earlier `alloc` calls become wrong. Use `DynamicSpace.free`, which corrects its `map`.
-- [x] `core/print.p` and `core/finish.p` work, see the example `core_table`.
+- [x] `core/print.p` and `core/finish.p` work, see `examples/core`.
 - [ ] `collection/` and `std/` contain only empty files.
 
 ## 6. Code, documentation and repository

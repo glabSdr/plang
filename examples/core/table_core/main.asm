@@ -4,13 +4,13 @@ struc Membox
     label .
     .length dq ?
     .size dq ?
-    .data db 10 dup ?
+    .data db 64 dup ?
 end struc
 
 struc DynamicSpace
     label .
-    .map dq 10 dup ?
-    .sizes dq 10 dup ?
+    .map dq 3 dup ?
+    .sizes dq 3 dup ?
     .length dq ?
     .first_free dq ?
 end struc
@@ -24,6 +24,10 @@ struc TableCore
 end struc
 
 segment readable writeable
+; core/table_core.p: tables of bytes in dynamic memory.
+
+; The path is searched for in the parent directories, up to the root of the project.
+
 
 new_line db 10
 __new_line_len = $ - new_line
@@ -81,12 +85,37 @@ db 0
 
 
 
-define MEMBOX_SIZE 10
-define DynamicSpaceMaxNumber 10
+; Bytes for all blocks together, and the number of blocks.
+define MEMBOX_SIZE 64
+define DynamicSpaceMaxNumber 3
+
+line db '--'
+__line_len = $ - line
+db 0
+
+
+; Fill a table with a sequence of characters.
+
+; Print the rows from `row` on. A zero byte is shown as a dot.
+
+dot db '.'
+__dot_len = $ - dot
+db 0
+
+
+empty db ''
+__empty_len = $ - empty
+db 0
+
+; Every pass creates a table and frees its block again. Without `destroy`, the third
+; pass would not find a free block.
 
 membox Membox
 space DynamicSpace
 sized_table TableCore
+letters TableCore
+digits TableCore
+temporary TableCore
 
 segment readable executable
 print:
@@ -284,15 +313,15 @@ DynamicSpace_alloc:
     mov rbx, rdi
     mov rbp, rsi
     mov rdi, rbx
-    mov rsi, [rbx + 168]
+    mov rsi, [rbx + 56]
     call DynamicSpace_is_it_possible_to_get
     mov rdi, membox
     mov rsi, rbp
     call Membox_alloc
     mov r8, rax
-    mov r9, [rbx + 168]
+    mov r9, [rbx + 56]
     mov [rbx + r9*8], r8
-    mov [rbx + 80 + r9*8], rbp
+    mov [rbx + 24 + r9*8], rbp
 
     ; Find the next free r9.
     mov r10, r9
@@ -311,7 +340,7 @@ DynamicSpace_alloc:
     inc r10
     jmp .__loop_1
 .__loop_end_2:
-    mov [rbx + 168], r10
+    mov [rbx + 56], r10
 
         mov rax, r9
     jmp .DynamicSpace_alloc_epilogue
@@ -363,7 +392,7 @@ DynamicSpace_get_or_panic:
     syscall
 .__else_9:
 .__if_end_10:
-    mov rdx, [rbx + 80 + rbp*8]
+    mov rdx, [rbx + 24 + rbp*8]
 
     jmp .DynamicSpace_get_or_panic_epilogue
 .DynamicSpace_get_or_panic_epilogue:
@@ -393,12 +422,12 @@ DynamicSpace_remove_or_panic:
 .__if_end_12:
     mov qword [rbx + rbp*8], -1
 
-    mov rdx, [rbx + 80 + rbp*8]
-    mov qword [rbx + 80 + rbp*8], 0
+    mov rdx, [rbx + 24 + rbp*8]
+    mov qword [rbx + 24 + rbp*8], 0
 
-    cmp rbp, [rbx + 168]
+    cmp rbp, [rbx + 56]
     jge .__else_13
-    mov [rbx + 168], rbp
+    mov [rbx + 56], rbp
 .__else_13:
 .__if_end_14:
 
@@ -628,12 +657,186 @@ TableCore_resize:
     pop rbp
     pop rbx
     ret
+fill:
+    push rbx
+    push rbp
+    mov rbx, rdi
+    mov rbp, rsi
+    mov rdi, rbx
+    mov rsi, 0
+    call TableCore_get_row_start
+    mov r8, rax
+    ; `data` follows two fields of 8 bytes.
+    add r8, membox
+    add r8, 16
+    mov r9, [rbx + 8]
+    mov rax, [rbx + 16]
+    imul r9, rax
+    mov r10, 0
+.__for_1:
+    cmp r10, r9
+    jge .__for_end_2
+        mov rax, rbp
+        mov [r8], al
+        inc r8
+        inc rbp
+    inc r10
+    jmp .__for_1
+.__for_end_2:
+.fill_epilogue:
+    pop rbp
+    pop rbx
+    ret
+show:
+    push rbx
+    push rbp
+    mov rbx, rdi
+    mov rbp, rsi
+.__loop_3:
+        cmp rbp, [rbx + 16]
+        jl .__else_5
+            jmp .__loop_end_4
+.__else_5:
+.__if_end_6:
+        mov rdi, rbx
+        mov rsi, rbp
+        call TableCore_get_row_start
+        mov r8, rax
+        add r8, membox
+        add r8, 16
+        mov r9, [rbx + 8]
+        mov rdi, r8
+        mov rsi, r9
+        call show_bytes
+        inc rbp
+    jmp .__loop_3
+.__loop_end_4:
+    mov rdi, line
+    call println
+.show_epilogue:
+    pop rbp
+    pop rbx
+    ret
+show_bytes:
+    push rbx
+    push rbp
+    mov rbx, rdi
+    mov rbp, rsi
+    mov r8, 0
+.__for_7:
+    cmp r8, rbp
+    jge .__for_end_8
+        movzx rax, byte [rbx]
+        cmp rax, 0
+        jne .__else_9
+            mov rax, 1
+            mov rdi, 1
+            mov rsi, dot
+            mov rdx, 1
+            syscall
+        jmp .__if_end_10
+.__else_9:
+            mov rax, 1
+            mov rdi, 1
+            mov rsi, rbx
+            mov rdx, 1
+            syscall
+.__if_end_10:
+        inc rbx
+    inc r8
+    jmp .__for_7
+.__for_end_8:
+    mov rdi, empty
+    call println
+.show_bytes_epilogue:
+    pop rbp
+    pop rbx
+    ret
+use_temporary_tables:
+    push rbx
+    mov rbx, rdi
+.__loop_11:
+    mov rdi, temporary
+    mov rsi, rbx
+    mov rdx, 1
+    call TableCore_new
+        mov rdi, temporary
+        mov rsi, 'A'
+        call fill
+        mov rdi, temporary
+        mov rsi, 0
+        call show
+        mov rdi, temporary
+        call TableCore_destroy
+        dec rbx
+        cmp rbx, 0
+        jne .__else_13
+            jmp .__loop_end_12
+.__else_13:
+.__if_end_14:
+    jmp .__loop_11
+.__loop_end_12:
+.use_temporary_tables_epilogue:
+    pop rbx
+    ret
 entry _start
 _start:
     mov rdi, membox
     call Membox_new
     mov rdi, space
     call DynamicSpace_new
+    mov rdi, letters
+    mov rsi, 3
+    mov rdx, 2
+    call TableCore_new
+    mov rdi, digits
+    mov rsi, 2
+    mov rdx, 2
+    call TableCore_new
+    mov rdi, letters
+    mov rsi, 'a'
+    call fill
+    mov rdi, digits
+    mov rsi, '0'
+    call fill
+    mov rdi, letters
+    mov rsi, 0
+    call show
+
+    ; The block of `letters` is replaced, and the block of `digits` moves in memory.
+    mov rdi, letters
+    mov rsi, 5
+    mov rdx, 3
+    call TableCore_resize
+    mov rdi, letters
+    mov rsi, 0
+    call show
+    mov rdi, digits
+    mov rsi, 0
+    call show
+
+    mov rdi, letters
+    mov rsi, 2
+    mov rdx, 1
+    call TableCore_resize
+    mov rdi, letters
+    mov rsi, 0
+    call show
+
+    mov rdi, 3
+    call use_temporary_tables
+
+    ; The block of `digits` moves again when `letters` is destroyed.
+    mov rdi, letters
+    call TableCore_destroy
+    mov rdi, digits
+    mov rsi, 0
+    call show
+
+    ; Rows are checked.
+    mov rdi, digits
+    mov rsi, 2
+    call TableCore_get_row_start
     call finish
 Membox_new:
     push rbx
@@ -651,13 +854,13 @@ Membox_new:
 DynamicSpace_new:
     push rbx
     mov rbx, rdi
-    mov qword [rbx + 168], 0
+    mov qword [rbx + 56], 0
     mov rax, -1
     lea rdi, [rbx]
     mov rcx, DynamicSpaceMaxNumber
     rep stosq
     mov rax, 0
-    lea rdi, [rbx + 80]
+    lea rdi, [rbx + 24]
     mov rcx, DynamicSpaceMaxNumber
     rep stosq
 .DynamicSpace_new_epilogue:

@@ -1,11 +1,9 @@
-// The core library: tables of bytes in dynamic memory.
+// core/table_core.p: tables of bytes in dynamic memory.
 //
 // The path is searched for in the parent directories, up to the root of the project.
 
 use "plang/core/print.p"
 use "plang/core/finish.p"
-use "plang/core/membox.p"
-use "plang/core/dynamic_space.p"
 use "plang/core/table_core.p"
 
 // Bytes for all blocks together, and the number of blocks.

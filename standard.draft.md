@@ -22,7 +22,7 @@ This section outlines a number of principles upon which the project is based.
 # The goals described above lead to the following structure of the standard:
 1. Reduced fasm2 — describes the properties inherited from the parent project.
 2. Transpilation — describes the language syntax, the linking process, and the conversion of high-level code into assembly instructions.
-3. Memory Structure—describes Plang’s memory organization and the structure of the `core` library.
+3. Core — describes Plang’s memory organization and the structure of the `core` library.
 4. Abstraction—describes the `collection` and `std` libraries.
 5. Describes—mechanisms for ensuring compatibility with the Rust programming language infrastructure.
 
@@ -2374,3 +2374,241 @@ field       = [ ( "self" | NAME ) "." ] NAME [ "[" operand "]" ]
 ```
 
 The restrictions in sections 5–14 apply in addition to the grammar.
+
+# Core
+
+## 0. Overview
+
+`core` is the lowest library of Plang: text output, the end of a program, and dynamic memory. It is written in Plang and lies in `plang/core/`. Every file is merged with `use` (Transpilation, section 5.1), so only the files that a program names become part of it.
+
+| File | Provides | Needs |
+|---|---|---|
+| `print.p` | `print`, `println` | — |
+| `finish.p` | `finish`, `panic` with a string by name | `print.p`, which the program has to merge itself |
+| `membox.p` | struct `Membox` | constant `MEMBOX_SIZE` |
+| `dynamic_space.p` | struct `DynamicSpace`, instance `membox` | constants `MEMBOX_SIZE` and `DynamicSpaceMaxNumber`; merges `membox.p` |
+| `table_core.p` | struct `TableCore`, instance `space` | the same constants; merges `dynamic_space.p` |
+
+```rust
+use "plang/core/print.p"
+use "plang/core/finish.p"
+use "plang/core/table_core.p"
+
+define MEMBOX_SIZE 1024
+define DynamicSpaceMaxNumber 16
+
+fn main() {
+    finish()
+}
+```
+
+- The constants are defined by the program, with a decimal number, in the main file. They MAY stand after the `use` lines.
+- The names `membox`, `space` and `new_line` are taken by the library, as are the names of its functions and structs. All names share one namespace.
+- The functions of `core` are ordinary functions: locals are not kept across their calls (Transpilation, section 3).
+- Sizes, positions and indexes MUST NOT be negative. This is not checked.
+- Every file has an example in `examples/core/`. `examples/core/test.sh` rebuilds and verifies all of them.
+
+### Memory model
+
+Plang has no heap of the operating system. All dynamic memory is one static array, divided by three layers:
+
+```
+TableCore       rows and columns           knows the index of its block
+    │
+DynamicSpace    index → position, size     indexes do not change
+    │
+Membox          one array of bytes         positions change when a block is freed
+```
+
+1. Blocks lie next to each other without gaps. Freeing a block moves everything behind it down, so the memory is never fragmented, but freeing takes time in proportion to the bytes behind the block.
+2. Therefore a **position** is valid only until the next `free`. A program keeps the **index** and asks for the position when it needs it.
+3. New blocks are filled with zeros, as long as the program writes only inside its own blocks.
+4. The array and the tables are reserved memory (Transpilation, section 13.3): they take no space in the executable.
+
+A position is an offset in the array `data` of a `Membox`. To access a byte with a position held in a local or argument `at`:
+
+```rust
+byte [membox.data + at] = 'x'
+movzx ret0, byte [membox.data + at]
+```
+
+The address for a system call or a function is `membox + 16 + at`, because `data` follows two fields of 8 bytes.
+
+## 1. `print.p`
+
+| Function | Effect |
+|---|---|
+| `print(msg: &str)` | writes the string to stdout |
+| `println(msg: &str)` | writes the string and a line break |
+
+- The string is passed as the address of bytes that end with a zero byte. Every global or local `let` string has this form.
+- Text in quotes cannot be passed directly: `print("text")` does not work. Assign it to a string first.
+- The length is counted on every call. If it is known, `os.write(1, msg, __msg_len)` is shorter.
+- `println` makes two system calls. Errors of the system calls are ignored.
+- The string `new_line` contains one line break and MAY be used by the program.
+
+```rust
+let hello: str = "hello"
+
+fn main() {
+    print(hello)
+    println(hello)
+    os.exit(0)
+}
+```
+
+`hello` is global here. A local string is held in a register and is not kept after the first `print`.
+
+Example: `examples/core/print`.
+
+## 2. `finish.p`
+
+| Function | Effect |
+|---|---|
+| `finish()` | ends the program with exit code 0 |
+| `panic(msg: &str)` | writes the string and a line break to **stdout** and ends the program with exit code 1 |
+
+`panic` exists in two forms that look alike:
+
+| Form | Defined by | Output |
+|---|---|---|
+| `panic("text")` | the language (Transpilation, section 11.3) | stderr |
+| `panic(name)` | `finish.p` | stdout |
+
+The first form does not need `finish.p`. All other files of `core` use only this form.
+
+Neither function calls destructors or frees anything.
+
+Example: `examples/core/finish`.
+
+## 3. `membox.p`: struct `Membox`
+
+An array of bytes that hands out blocks from its beginning.
+
+| Field | Meaning |
+|---|---|
+| `length: u64` | number of bytes in use; also the position of the next block |
+| `size: u64` | number of bytes in total, `MEMBOX_SIZE` |
+| `data: [u8; MEMBOX_SIZE]` | the bytes |
+
+| Method | Result | Effect |
+|---|---|---|
+| `Membox.new()` | | an empty box |
+| `alloc(size)` | position in `ret0` | adds a block at the end |
+| `free(start, size)` | | removes `size` bytes at `start`, moves the bytes behind them down and fills the end with zeros |
+| `copy(to, from, count)` | | copies bytes inside of `data`; the areas MUST NOT overlap |
+
+| Situation | Message on stderr, exit code 1 |
+|---|---|
+| `alloc`: less than `size` bytes are free | `Out of dynamic space!` |
+| `free`: the area does not lie inside the bytes in use | `Out of dynamic space!` |
+
+- `Membox` does not remember its blocks: `free` accepts any area in use, also a part of a block.
+- `copy` does not check its arguments.
+- `is_it_possible_to_alloc_or_panic(size)` and `is_it_possible_to_free_or_panic(start, size)` make the checks and MAY be called on their own.
+- Every `Membox` has the size `MEMBOX_SIZE`.
+
+```rust
+let box: Membox = Membox.new()
+```
+```rust
+box.alloc(2)
+box.alloc(3)
+box.free(0, 2)      // the second block now begins at 0
+```
+
+Example: `examples/core/membox`.
+
+## 4. `dynamic_space.p`: struct `DynamicSpace`
+
+A table of blocks. It gives every block an index that stays the same while the block exists.
+
+The file creates the instance `membox`, which holds the bytes of all blocks.
+
+| Field | Meaning |
+|---|---|
+| `map` | position of each block, −1 for a free index |
+| `sizes` | size of each block, 0 for a free index |
+| `first_free` | the lowest free index |
+| `length` | not used |
+
+| Method | Result | Effect |
+|---|---|---|
+| `DynamicSpace.new()` | | an empty table for `DynamicSpaceMaxNumber` blocks |
+| `alloc(size)` | index in `ret0` | creates a block with the lowest free index |
+| `get_or_panic(i)` | position in `ret0`, size in `ret1` | |
+| `free(i)` | | removes the block and corrects the positions of the others |
+| `remove_or_panic(i)` | position in `ret0`, size in `ret1` | internal: removes only the entry in the table. The bytes stay in use, so programs call `free` |
+
+| Situation | Message on stderr, exit code 1 |
+|---|---|
+| `alloc`: all indexes are in use; other methods: the index is too large | `Out of dynamic space max number` |
+| `get_or_panic`, `free`: there is no block with this index | `Tried to get free area` |
+| `alloc`: not enough bytes | `Out of dynamic space!` |
+
+- A program MUST NOT have more than one `DynamicSpace`. All of them would share `membox`, and `free` corrects only its own table. A program that uses `table_core.p` already has the instance `space` and uses that one.
+- For the same reason, a program MUST NOT call `membox.free` itself.
+- The index of a freed block is given to a later block. An old copy of the index then refers to the new block, which cannot be detected.
+- `alloc` and `free` take time in proportion to `DynamicSpaceMaxNumber`.
+
+```rust
+let blocks: DynamicSpace = DynamicSpace.new()
+```
+```rust
+let index: i64 = blocks.alloc(5)
+blocks.get_or_panic(index)
+let at: i64 = ret0
+byte [membox.data + at] = 'x'
+```
+
+Example: `examples/core/dynamic_space`.
+
+## 5. `table_core.p`: struct `TableCore`
+
+A table of bytes with a fixed number of rows and columns, stored row by row in one block. It is the base for the structures of the library `collection`.
+
+The file creates the instance `space`, which holds the blocks of all tables. Programs MAY use it for their own blocks.
+
+| Field | Meaning |
+|---|---|
+| `space_index: u64` | index of the block in `space` |
+| `width: u64` | bytes in a row |
+| `height: u64` | number of rows |
+| `exists: u64` | 1, or 0 after `destroy` |
+
+Programs MAY read `width` and `height`, but MUST NOT change any field.
+
+| Method | Result | Effect |
+|---|---|---|
+| `TableCore.new(width, height)` | | a table filled with zeros |
+| `get_row_start(row)` | position in `ret0` | |
+| `resize(width, height)` | | changes the size and keeps the contents |
+| `sized_copy(width, height)` | pointer in `ret0` | creates a copy with another size |
+| `write_row(row, from, count)` | | copies `count` bytes at the position `from` to the beginning of a row |
+| `copy_row(target, row, count)` | | copies the first `count` bytes of a row to the same row of the table `target` |
+| `destroy()` | | frees the block (Transpilation, section 13.4) |
+
+| Situation | Message on stderr, exit code 1 |
+|---|---|
+| `get_row_start`, `write_row`, `copy_row`: the row does not exist | `Out of table` |
+| `destroy`, `resize`: the table is already destroyed | `Table is destroyed` |
+| `new`, `sized_copy`, `resize`: no free index or not enough bytes | the messages of `DynamicSpace` |
+
+- The byte in row `r` and column `c` has the position `get_row_start(r) + c`. Columns are not checked: a column of `width` or more is a byte of the next row or block. `write_row` and `copy_row` do not check `count` either.
+- `resize` and `sized_copy` cut off rows and columns that do not fit, and fill new ones with zeros.
+- During `resize` the old and the new table are both in memory. It needs `width * height` free bytes for the new size and one free index.
+- `sized_copy` returns the address of one static instance. The next call of `sized_copy` or `resize`, for any table, overwrites it. The block stays in use, so the fields have to be copied to another instance, as `resize` does, or the copy destroyed.
+- Every table that is no longer needed MUST be destroyed, otherwise its block stays in use.
+
+```rust
+let table: TableCore = TableCore.new(8, 2)
+```
+```rust
+let at: i64 = table.get_row_start(1)
+at += 3
+byte [membox.data + at] = 'x'
+table.resize(16, 4)
+table.destroy()
+```
+
+Example: `examples/core/table_core`.

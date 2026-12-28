@@ -103,7 +103,7 @@ impl Transpiler<'_> {
         let (code, comment) = split_comment(line);
         match transform_method_call(code, |object| self.object_type(object), &self.shared.method_map) {
             Some(call) if comment.is_empty() => call,
-            Some(call) => format!("{} ;{}", call, comment),
+            Some(call) => format!("{} //{}", call, comment),
             None => line.to_string(),
         }
     }

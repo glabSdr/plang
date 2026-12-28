@@ -364,3 +364,9 @@ fn f(c: &Other) {{
 "));
     assert!(output.contains("    mov rdi, rbx\n    call Other_get\n"), "got:\n{}", output);
 }
+
+#[test]
+fn method_call_with_comment() {
+    let output = process_file(&format!("{CELL}let c: Cell\nfn f() {{\n    c.plus(2)  // two, (more)\n}}\n"));
+    assert!(output.contains("    mov rdi, c\n    mov rsi, 2\n    call Cell_plus"), "got:\n{}", output);
+}

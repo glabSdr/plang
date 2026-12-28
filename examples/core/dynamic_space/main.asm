@@ -4,7 +4,7 @@ struc Membox
     label .
     .length dq ?
     .size dq ?
-    .data db 64 dup ?
+    .data db 32 dup ?
 end struc
 
 struc DynamicSpace
@@ -15,18 +15,11 @@ struc DynamicSpace
     .first_free dq ?
 end struc
 
-struc TableCore
-    label .
-    .space_index dq ?
-    .width dq ?
-    .height dq ?
-    .exists dq ?
-end struc
-
 segment readable writeable
-; The core library: tables of bytes in dynamic memory.
+; core/dynamic_space.p: blocks with an index that does not change.
 
-; The path is searched for in the parent directories, up to the root of the project.
+; The file creates `membox`, the memory for all blocks. A program must have only one
+; DynamicSpace, because `free` corrects the addresses only in its own table.
 
 
 new_line db 10
@@ -67,55 +60,40 @@ db 0
 
 
 
-
-; A table of bytes in dynamic memory. It keeps only the index of its block, because
-; the address of a block changes when another block is freed.
-
-
-__panic_str_5 db 'Table is destroyed', 10
-____panic_str_5_len = $ - __panic_str_5
-db 0
-
-__panic_str_6 db 'Out of table', 10
-____panic_str_6_len = $ - __panic_str_6
-db 0
-
-
-
-
-
-
-; Bytes for all blocks together, and the number of blocks.
-define MEMBOX_SIZE 64
+define MEMBOX_SIZE 32
 define DynamicSpaceMaxNumber 3
 
-line db '--'
-__line_len = $ - line
+
+red db 'red'
+__red_len = $ - red
+db 0
+green db 'green'
+__green_len = $ - green
+db 0
+blue db 'blue'
+__blue_len = $ - blue
+db 0
+yellow db 'yellow'
+__yellow_len = $ - yellow
+db 0
+digits db '0123456789'
+__digits_len = $ - digits
+db 0
+colon db ': '
+__colon_len = $ - colon
+db 0
+at_text db ' at '
+__at_text_len = $ - at_text
 db 0
 
-
-; Fill a table with a sequence of characters.
-
-; Print the rows from `row` on. A zero byte is shown as a dot.
-
-dot db '.'
-__dot_len = $ - dot
-db 0
+; Store a text in a new block and return the index of the block.
 
 
-empty db ''
-__empty_len = $ - empty
-db 0
 
-; Every pass creates a table and frees its block again. Without `destroy`, the third
-; pass would not find a free block.
+; Print the index, the content and the address of a block.
 
 membox Membox
-space DynamicSpace
-sized_table TableCore
-letters TableCore
-digits TableCore
-temporary TableCore
+blocks DynamicSpace
 
 segment readable executable
 print:
@@ -471,372 +449,140 @@ DynamicSpace_free:
     pop rbp
     pop rbx
     ret
-TableCore_destroy:
+save:
     push rbx
     mov rbx, rdi
-    mov rdi, rbx
-    call TableCore_exists_or_panic
-    mov rdi, space
-    mov rsi, [rbx]
-    call DynamicSpace_free
-.TableCore_destroy_epilogue:
-    push rax
-    mov rdi, rbx
-    mov rcx, 32
-    xor rax, rax
-    rep stosb
-    pop rax
+    xor r8, r8
+.strlen_start_356:
+    cmp byte [rbx + r8], 0
+    je .strlen_done_356
+    inc r8
+    jmp .strlen_start_356
+.strlen_done_356:
+    mov rdi, blocks
+    mov rsi, r8
+    call DynamicSpace_alloc
+    mov rdi, rax
+    mov rsi, rbx
+    call write_text
+.save_epilogue:
     pop rbx
     ret
-TableCore_exists_or_panic:
-    push rbx
-    mov rbx, rdi
-    cmp qword [rbx + 24], 0
-    jne .__else_1
-    mov rax, 1
-    mov rdi, 2
-    mov rsi, __panic_str_5
-    mov rdx, 19
-    syscall
-    mov rax, 60
-    mov rdi, 1
-    syscall
-.__else_1:
-.__if_end_2:
-.TableCore_exists_or_panic_epilogue:
-    pop rbx
-    ret
-TableCore_get_row_start:
+write_text:
     push rbx
     push rbp
     mov rbx, rdi
     mov rbp, rsi
-    cmp rbp, [rbx + 16]
-    jl .__else_3
-    mov rax, 1
-    mov rdi, 2
-    mov rsi, __panic_str_6
-    mov rdx, 13
-    syscall
-    mov rax, 60
-    mov rdi, 1
-    syscall
-.__else_3:
-.__if_end_4:
-
-    mov rdi, space
-    mov rsi, [rbx]
+    mov rdi, blocks
+    mov rsi, rbx
     call DynamicSpace_get_or_panic
     mov r8, rax
-    mov rax, rbp
-    imul rax, [rbx + 8]
-    add rax, r8
-    jmp .TableCore_get_row_start_epilogue
-.TableCore_get_row_start_epilogue:
-    pop rbp
-    pop rbx
-    ret
-TableCore_copy_row:
-    push rbx
-    push rbp
-    push r12
-    push r13
-    mov rbx, rdi
-    mov rbp, rsi
-    mov r12, rdx
-    mov r13, r10
-    mov rdi, rbx
-    mov rsi, r12
-    call TableCore_get_row_start
-    mov r8, rax
-    mov rdi, rbp
-    mov rsi, r12
-    mov rdx, r8
-    mov r10, r13
-    call TableCore_write_row
-.TableCore_copy_row_epilogue:
-    pop r13
-    pop r12
-    pop rbp
-    pop rbx
-    ret
-TableCore_write_row:
-    push rbx
-    push rbp
-    push r12
-    push r13
-    mov rbx, rdi
-    mov rbp, rsi
-    mov r12, rdx
-    mov r13, r10
-    mov rdi, rbx
-    mov rsi, rbp
-    call TableCore_get_row_start
-    mov r8, rax
-    mov rdi, membox
-    mov rsi, r8
-    mov rdx, r12
-    mov r10, r13
-    call Membox_copy
-.TableCore_write_row_epilogue:
-    pop r13
-    pop r12
-    pop rbp
-    pop rbx
-    ret
-TableCore_sized_copy:
-    push rbx
-    push rbp
-    push r12
-    mov rbx, rdi
-    mov rbp, rsi
-    mov r12, rdx
-    mov rdi, sized_table
-    mov rsi, rbp
-    mov rdx, r12
-    call TableCore_new
-
-    ; From here on, `rbp` and `r12` are the size of the area to copy.
-    cmp rbp, [rbx + 8]
-    jle .__else_5
-    mov rbp, [rbx + 8]
-.__else_5:
-.__if_end_6:
-    cmp r12, [rbx + 16]
-    jle .__else_7
-    mov r12, [rbx + 16]
-.__else_7:
-.__if_end_8:
-.__loop_9:
-    cmp r12, 0
-    jne .__else_11
-    jmp .__loop_end_10
-.__else_11:
-.__if_end_12:
-    dec r12
-    mov rdi, rbx
-    mov rsi, sized_table
-    mov rdx, r12
-    mov r10, rbp
-    call TableCore_copy_row
-    jmp .__loop_9
-.__loop_end_10:
-
-        mov rax, sized_table
-    jmp .TableCore_sized_copy_epilogue
-.TableCore_sized_copy_epilogue:
-    pop r12
-    pop rbp
-    pop rbx
-    ret
-TableCore_resize:
-    push rbx
-    push rbp
-    push r12
-    mov rbx, rdi
-    mov rbp, rsi
-    mov r12, rdx
-    mov rdi, rbx
-    call TableCore_exists_or_panic
-    mov rdi, rbx
-    mov rsi, rbp
-    mov rdx, r12
-    call TableCore_sized_copy
-    mov r8, rax
-    mov r9, [rbx]
-    mov rax, [r8]
-    mov [rbx], rax
-    mov [rbx + 8], rbp
-    mov [rbx + 16], r12
-
-    mov rdi, space
-    mov rsi, r9
-    call DynamicSpace_free
-.TableCore_resize_epilogue:
-    pop r12
-    pop rbp
-    pop rbx
-    ret
-fill:
-    push rbx
-    push rbp
-    mov rbx, rdi
-    mov rbp, rsi
-    mov rdi, rbx
-    mov rsi, 0
-    call TableCore_get_row_start
-    mov r8, rax
-    ; `data` follows two fields of 8 bytes.
-    add r8, membox
-    add r8, 16
-    mov r9, [rbx + 8]
-    mov rax, [rbx + 16]
-    imul r9, rax
+    mov r9, rdx
     mov r10, 0
 .__for_1:
     cmp r10, r9
     jge .__for_end_2
-        mov rax, rbp
-        mov [r8], al
+        movzx rax, byte [rbp]
+        mov [membox.data + r8], al
         inc r8
         inc rbp
     inc r10
     jmp .__for_1
 .__for_end_2:
-.fill_epilogue:
+        mov rax, rbx
+    jmp .write_text_epilogue
+.write_text_epilogue:
     pop rbp
+    pop rbx
+    ret
+print_digit:
+    push rbx
+    mov rbx, rdi
+    mov r8, digits
+    add r8, rbx
+    mov rax, 1
+    mov rdi, 1
+    mov rsi, r8
+    mov rdx, 1
+    syscall
+.print_digit_epilogue:
     pop rbx
     ret
 show:
     push rbx
-    push rbp
     mov rbx, rdi
-    mov rbp, rsi
-.__loop_3:
-        cmp rbp, [rbx + 16]
-        jl .__else_5
-            jmp .__loop_end_4
-.__else_5:
-.__if_end_6:
-        mov rdi, rbx
-        mov rsi, rbp
-        call TableCore_get_row_start
-        mov r8, rax
-        add r8, membox
-        add r8, 16
-        mov r9, [rbx + 8]
-        mov rdi, r8
-        mov rsi, r9
-        call show_bytes
-        inc rbp
-    jmp .__loop_3
-.__loop_end_4:
-    mov rdi, line
-    call println
-.show_epilogue:
-    pop rbp
-    pop rbx
-    ret
-show_bytes:
-    push rbx
-    push rbp
-    mov rbx, rdi
-    mov rbp, rsi
-    mov r8, 0
-.__for_7:
-    cmp r8, rbp
-    jge .__for_end_8
-        movzx rax, byte [rbx]
-        cmp rax, 0
-        jne .__else_9
-            mov rax, 1
-            mov rdi, 1
-            mov rsi, dot
-            mov rdx, 1
-            syscall
-        jmp .__if_end_10
-.__else_9:
-            mov rax, 1
-            mov rdi, 1
-            mov rsi, rbx
-            mov rdx, 1
-            syscall
-.__if_end_10:
-        inc rbx
-    inc r8
-    jmp .__for_7
-.__for_end_8:
-    mov rdi, empty
-    call println
-.show_bytes_epilogue:
-    pop rbp
-    pop rbx
-    ret
-use_temporary_tables:
-    push rbx
-    mov rbx, rdi
-.__loop_11:
-    mov rdi, temporary
+    mov rdi, rbx
+    call print_digit
+    mov rdi, colon
+    call print
+
+    ; The address is asked for every time and never kept.
+    mov rdi, blocks
     mov rsi, rbx
-    mov rdx, 1
-    call TableCore_new
-        mov rdi, temporary
-        mov rsi, 'A'
-        call fill
-        mov rdi, temporary
-        mov rsi, 0
-        call show
-        mov rdi, temporary
-        call TableCore_destroy
-        dec rbx
-        cmp rbx, 0
-        jne .__else_13
-            jmp .__loop_end_12
-.__else_13:
-.__if_end_14:
-    jmp .__loop_11
-.__loop_end_12:
-.use_temporary_tables_epilogue:
+    call DynamicSpace_get_or_panic
+    mov r8, membox
+    add r8, 16
+    add r8, rax
+    mov r9, rdx
+    mov rax, 1
+    mov rdi, 1
+    mov rsi, r8
+    mov rdx, r9
+    syscall
+
+    mov rdi, at_text
+    call print
+    mov rdi, blocks
+    mov rsi, rbx
+    call DynamicSpace_get_or_panic
+    mov rdi, rax
+    call print_digit
+    mov rdi, new_line
+    call print
+.show_epilogue:
     pop rbx
     ret
 entry _start
 _start:
     mov rdi, membox
     call Membox_new
-    mov rdi, space
+    mov rdi, blocks
     call DynamicSpace_new
-    mov rdi, letters
-    mov rsi, 3
-    mov rdx, 2
-    call TableCore_new
-    mov rdi, digits
-    mov rsi, 2
-    mov rdx, 2
-    call TableCore_new
-    mov rdi, letters
-    mov rsi, 'a'
-    call fill
-    mov rdi, digits
-    mov rsi, '0'
-    call fill
-    mov rdi, letters
+    mov rdi, red
+    call save
+    mov rdi, green
+    call save
+    mov rdi, blue
+    call save
+    mov rdi, 0
+    call show
+    mov rdi, 1
+    call show
+    mov rdi, 2
+    call show
+    mov rdi, new_line
+    call print
+
+    ; `green` and `blue` move, but keep their indexes.
+    mov rdi, blocks
     mov rsi, 0
+    call DynamicSpace_free
+    mov rdi, 1
+    call show
+    mov rdi, 2
+    call show
+    mov rdi, new_line
+    call print
+
+    ; The free index 0 is used again. The block lies behind all others.
+    mov rdi, yellow
+    call save
+    mov rdi, rax
     call show
 
-    ; The block of `letters` is replaced, and the block of `digits` moves in memory.
-    mov rdi, letters
-    mov rsi, 5
-    mov rdx, 3
-    call TableCore_resize
-    mov rdi, letters
-    mov rsi, 0
-    call show
-    mov rdi, digits
-    mov rsi, 0
-    call show
-
-    mov rdi, letters
-    mov rsi, 2
-    mov rdx, 1
-    call TableCore_resize
-    mov rdi, letters
-    mov rsi, 0
-    call show
-
-    mov rdi, 3
-    call use_temporary_tables
-
-    ; The block of `digits` moves again when `letters` is destroyed.
-    mov rdi, letters
-    call TableCore_destroy
-    mov rdi, digits
-    mov rsi, 0
-    call show
-
-    ; Rows are checked.
-    mov rdi, digits
-    mov rsi, 2
-    call TableCore_get_row_start
+    ; All 3 indexes are in use.
+    mov rdi, red
+    call save
     call finish
 Membox_new:
     push rbx
@@ -864,27 +610,5 @@ DynamicSpace_new:
     mov rcx, DynamicSpaceMaxNumber
     rep stosq
 .DynamicSpace_new_epilogue:
-    pop rbx
-    ret
-TableCore_new:
-    push rbx
-    push rbp
-    push r12
-    mov rbx, rdi
-    mov rbp, rsi
-    mov r12, rdx
-    mov r8, rbp
-    imul r8, r12
-    mov rdi, space
-    mov rsi, r8
-    call DynamicSpace_alloc
-    mov r9, rax
-    mov qword [rbx], r9
-    mov qword [rbx + 8], rbp
-    mov qword [rbx + 16], r12
-    mov qword [rbx + 24], 1
-.TableCore_new_epilogue:
-    pop r12
-    pop rbp
     pop rbx
     ret

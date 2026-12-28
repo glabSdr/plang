@@ -3,6 +3,8 @@
 #
 # Usage: ./test.sh [example ...]      without arguments, all examples are tested
 #
+# Set EXAMPLES to test another directory; examples/core/test.sh does this.
+#
 # The transpiler is built from source with cargo. Set PLANG to use another binary.
 # main.asm is kept in the repository, so `git diff` shows changes in the output.
 
@@ -18,7 +20,7 @@ if [ -z "$PLANG" ]; then
     PLANG="${CARGO_TARGET_DIR:-$root/plang/target}/release/plang"
 fi
 
-cd "$root/examples/plang" || exit 1
+cd "${EXAMPLES:-$root/examples/plang}" || exit 1
 [ $# -gt 0 ] || set -- */
 
 failed=0

@@ -31,9 +31,9 @@ END
 actual=$(./main.out 2>&1; echo "exit code: $?")
 
 if [ "$actual" = "$expected" ]; then
-    echo "core_table: OK"
+    echo "table_core: OK"
 else
-    echo "core_table: FAILED"
+    echo "table_core: FAILED"
     echo "--- expected"
     echo "$expected"
     echo "--- actual"
