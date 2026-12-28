@@ -13,14 +13,15 @@ Plang is being developed from the point described in this paragraph and does not
 # Philosophy and Goals
 This section outlines a number of principles upon which the project is based.
 1. Preserving direct assembly access. This means that Plang retains the features implemented in fasm2 unchanged.
-2. Compactness. The compiler and the files produced as a result of compilation must be as space-efficient as possible in terms of disk usage.
-3. Memory. The language aims to use static data structures and to maximize the use of pointers, rather than manipulating the data itself.
-4. Controllable Level of Abstraction. A user of the language can freely choose the level of abstraction above the hardware in any part of their program.
-5. Rust Compatibility. A program written in Plang can be used in a Rust project. A library, crate, or module written in Rust can be used in a Plang project.
+2. Fasm2 in use. Describes that part of which used to transpile Plang into assembly
+3. Transpiling. The compiler and the files produced as a result of compilation must be as space-efficient as possible in terms of disk usage.
+4. Memory. The language aims to use static data structures and to maximize the use of pointers, rather than manipulating the data itself.
+5. Controllable Level of Abstraction. A user of the language can freely choose the level of abstraction above the hardware in any part of their program.
+6. Rust Compatibility. A program written in Plang can be used in a Rust project. A library, crate, or module written in Rust can be used in a Plang project.
 
 # The goals described above lead to the following structure of the standard:
 1. Reduced fasm2 — describes the properties inherited from the parent project.
-2. Transpilation—describes the language syntax, the linking process, and the conversion of high-level code into assembly instructions.
+2. Transpilation — describes the language syntax, the linking process, and the conversion of high-level code into assembly instructions.
 3. Memory Structure—describes Plang’s memory organization and the structure of the `core` library.
 4. Abstraction—describes the `collection` and `std` libraries.
 5. Describes—mechanisms for ensuring compatibility with the Rust programming language infrastructure.
@@ -692,3 +693,1502 @@ Source: `include/iset/mpx.inc`
 ```
 bnd bndcl bndcn bndcu bndldx bndmk bndmov bndstx
 ```
+
+
+# Fasm2 in use
+
+## 1. General operand rules
+
+- The first operand is the destination, the second is the source: `mov destination, source`.
+- `[address]` is the content of memory. A label name without brackets is its address, that is, a number.
+- Operand sizes must match, otherwise the error is `operand sizes do not match`.
+- If the size cannot be determined from a register, it is given explicitly: `byte` (1), `word` (2), `dword` (4), `qword` (8). Otherwise the error is `operand size not specified`.
+- None of the instructions below accepts two memory operands at once.
+- In 64-bit mode an immediate value is a signed 32-bit value. The exception is `mov` to a 64-bit general register, which accepts 64 bits [M 2.1.19].
+- In 64-bit mode `[label]` addresses are automatically encoded relative to RIP [M 2.1.19].
+
+### Flags
+
+| Flag | When it is set [M 2.1.3] |
+|---|---|
+| `CF` | carry or borrow in an unsigned operation |
+| `ZF` | all bits of the result are zero |
+| `SF` | equal to the sign bit of the result |
+| `OF` | the signed result does not fit in the destination |
+| `PF` | the low 8 bits of the result contain an even number of ones |
+
+## 2. Data movement
+
+### `mov` – copy [M 2.1.1]
+
+Copies the source to the destination. The source does not change. Flags are not affected [CPU/OS].
+
+Allowed: register ← register, register ← memory, memory ← register, register or memory ← immediate. Memory to memory is not possible.
+
+```asm
+mov rax, rbx            ; register to register
+mov rax, 60             ; immediate to register
+mov rsi, msg            ; address of the label msg
+mov rax, [rbx + 8]      ; memory to register
+mov qword [rbx], 5      ; immediate to memory, size is required
+```
+
+**In plang:** `=`, `let`, argument passing, `return a, b`.
+
+### `movzx` – copy with zero extension [M 2.1.2]
+
+Copies a smaller value into a larger register and fills the upper bits with zeros. The source is a register or memory (byte or word), the destination must be a register. In 64-bit mode the destination can be 64-bit [M 2.1.19].
+
+```asm
+movzx rax, byte [rbx + rbp]
+```
+
+A memory source needs an explicit size: `movzx rax, [rbx]` is an error.
+
+**In plang:** copying a byte from memory to memory through `rax`/`al`.
+
+## 3. Stack
+
+### `push` – put on the stack [M 2.1.1]
+
+Decrements the stack pointer and writes the operand to the top of the stack. The operand is a register, memory or an immediate value. In 64-bit mode the default size is 64 bits, and 32-bit operands are not allowed [M 2.1.19].
+
+### `pop` – take from the stack [M 2.1.1]
+
+Copies the top of the stack to the destination and increments the stack pointer. The destination is a register or memory.
+
+```asm
+push rbx
+push rbp
+; ...
+pop rbp                 ; in reverse order
+pop rbx
+```
+
+**In plang:** saving `rbx, rbp, r12–r15` in functions with arguments.
+
+## 4. Arithmetic
+
+### `add` – addition [M 2.1.3]
+
+`destination = destination + source`. Updates `CF ZF SF OF PF`. The destination is a register or memory; the source is a register, an immediate value, or memory if the destination is a register.
+
+```asm
+add rax, 8
+add qword [rbx], 3
+```
+
+**In plang:** `+`, `+=`, the condition `if a + b > c`.
+
+### `sub` – subtraction [M 2.1.3]
+
+`destination = destination − source`. Operands and flags are the same as for `add`; `CF` is set when a borrow is required.
+
+**In plang:** `-`, `-=`, the condition `if a - b > c`.
+
+### `imul` – signed multiplication [M 2.1.3]
+
+The instruction has three forms; the transpiler uses the second.
+
+| Form | Action |
+|---|---|
+| `imul r/m` | accumulator × operand, double-length result |
+| `imul reg, src` | `reg = reg × src` |
+| `imul reg, src, imm` | `reg = src × imm` |
+
+In the second and third forms the destination must be a register, and the result is truncated to the operand size. The lower half of the product is the same for signed and unsigned numbers, so these forms also work for unsigned operands. `CF` and `OF` are set if the result did not fit.
+
+```asm
+imul r8, rbp
+imul r8, 10
+```
+
+**In plang:** `*`, `*=`.
+
+### `idiv` – signed division [M 2.1.3]
+
+Divides the double-length accumulator by the operand. The operand is a register or memory, not an immediate value.
+
+| 64-bit form | Register |
+|---|---|
+| dividend | `rdx:rax` |
+| quotient | `rax` |
+| remainder | `rdx` |
+
+```asm
+mov rax, 7
+xor rdx, rdx            ; upper half of the dividend
+mov rcx, 2
+idiv rcx                ; rax = 3, rdx = 1
+```
+
+Division by zero, or a quotient that does not fit in `rax`, raises an exception [CPU/OS].
+
+**In plang:** `/` takes `rax`, `%` takes `rdx`.
+
+> For a negative dividend, `rdx` must be filled with the sign, which is what `cqo` does [M 2.1.19]. The transpiler clears `rdx` instead, so dividing negative numbers gives a wrong result.
+
+### `inc` and `dec` – add and subtract one [M 2.1.3]
+
+The operand is a register or memory. They update `ZF SF OF PF` but **do not affect `CF`**, unlike `add` and `sub`.
+
+```asm
+inc r8
+inc qword [rbx]         ; size is required for memory
+```
+
+**In plang:** `x++`, `x--`; `inc` is also used in `for` and in string length counting.
+
+## 5. Logic and shifts
+
+### `and`, `or`, `xor` – bitwise operations [M 2.1.5]
+
+| Instruction | A result bit is 1 if |
+|---|---|
+| `and` | both bits are 1 |
+| `or` | at least one bit is 1 |
+| `xor` | the bits differ |
+
+The result is written to the destination. They update `SF ZF PF`; `CF` and `OF` are cleared [CPU/OS]. Operands are the same as for `add`.
+
+```asm
+and rax, r9
+xor r8, r8              ; clears the register
+```
+
+**In plang:** `& | ^`, `&= |= ^=`; `xor` also clears `rdx` and the counter.
+
+### `shl` and `shr` – logical shifts [M 2.1.5]
+
+`shl` shifts the destination left, `shr` shifts it right. Vacated bits are filled with zeros, and the last bit shifted out goes to `CF`. The destination is a register or memory.
+
+The bit count is **an immediate value or the `cl` register**. No other register is allowed: `shl rax, r9` gives the error `invalid operand size`.
+
+```asm
+shl r8, 2               ; r8 × 4
+shr r8, 2               ; unsigned division by 4
+```
+
+`sar` exists for signed right shifts; the transpiler does not use it.
+
+**In plang:** `<<`, `>>`.
+
+## 6. Comparison
+
+### `cmp` – comparison by subtraction [M 2.1.3]
+
+Computes `first − second` and updates the flags like `sub`, but does not change the operands. Operands are the same as for `sub`, so an immediate value cannot come first: `cmp 5, rax` is an error.
+
+**In plang:** conditions in `if`, `for` and `match`, and the search for the end of a string.
+
+### `test` – bitwise AND check [M 2.1.5]
+
+Performs `and`, updates only the flags and leaves the destination unchanged. `test rax, rax` sets `ZF` if `rax` is zero.
+
+**In plang:** `if x` without a comparison operator.
+
+## 7. Jumps and calls
+
+### `jmp` – unconditional jump [M 2.1.6]
+
+Transfers control to an address given by a label, a register or memory. For a direct jump the assembler picks the short form itself when the target is close enough [M 1.2.5].
+
+**In plang:** `loop`, `for`, `break`, `continue`, `else`, leaving a `match` or a function.
+
+### Conditional jumps [M 2.1.6, table 2.1]
+
+They jump if the flag condition holds; otherwise execution continues with the next instruction. Only a direct address is allowed. They usually come right after `cmp` or `test`.
+
+| Instruction | Condition | Meaning after `cmp a, b` |
+|---|---|---|
+| `je` | `ZF = 1` | `a == b` |
+| `jne` | `ZF = 0` | `a != b` |
+| `jl` | `SF xor OF = 1` | `a < b` |
+| `jge` | `SF xor OF = 0` | `a >= b` |
+| `jle` | `(SF xor OF) or ZF = 1` | `a <= b` |
+| `jg` | `(SF xor OF) or ZF = 0` | `a > b` |
+| `jz` | `ZF = 1` | synonym of `je` |
+| `jnz` | `ZF = 0` | synonym of `jne` |
+
+`jl jge jle jg` compare **signed** numbers. For unsigned numbers fasm has `jb jae jbe ja`; the transpiler does not use them, so `u64` values are also compared as signed.
+
+```asm
+cmp rbx, 1
+jle .else               ; the condition if a > 1, inverted
+```
+
+### `call` – procedure call [M 2.1.6]
+
+Saves the address of the next instruction on the stack and transfers control to the operand address. Operands are the same as for `jmp`, but there is no short form. The instruction does not define how arguments are passed; that is a plang convention.
+
+### `ret` – return from a procedure [M 2.1.6]
+
+Takes the address saved by `call` from the stack and jumps to it. An optional immediate operand is additionally added to the stack pointer; the transpiler does not use it.
+
+Every `push` must be balanced by a `pop` before `ret` is reached.
+
+### `syscall` – system call [M 2.1.19]
+
+Has no operands. The manual describes it as similar to `sysenter`, but for long mode. In other modes fasm2 reports an error.
+
+Linux x86-64 convention [CPU/OS]:
+
+| Purpose | Register |
+|---|---|
+| call number | `rax` |
+| arguments 1–6 | `rdi`, `rsi`, `rdx`, `r10`, `r8`, `r9` |
+| result | `rax`, from −4095 to −1 on error |
+| overwritten | `rcx`, `r11` |
+
+```asm
+mov rax, 60             ; exit
+mov rdi, 0
+syscall
+```
+
+**In plang:** `os.*`, `panic`.
+
+## 8. Directives
+
+Directives are executed by the assembler. They do not produce processor code.
+
+### File format [M 2.4.4]
+
+| Directive | Action |
+|---|---|
+| `format ELF64 executable 3` | ELF executable for x86-64; `3` marks it for Linux; enables 64-bit code |
+| `entry _start` | program entry point |
+| `segment readable writeable` | segment with read and write access: data |
+| `segment readable executable` | segment with read and execute access: code |
+
+The origin of a regular segment is aligned to a page, 4096 bytes. In fasm2 these directives are macros from `format.inc` and `format/elfexe.inc`.
+
+### Data [G 6]
+
+| Size, bytes | Define | Reserve |
+|---|---|---|
+| 1 | `db` | `rb` |
+| 2 | `dw` | `rw` |
+| 4 | `dd` | `rd` |
+| 8 | `dq` | `rq` |
+
+- Values are separated with commas; the byte order is little-endian.
+- A string in `db` is written byte by byte. A terminating zero byte is **not added**.
+- `N dup (value)` repeats the value `N` times.
+- `?` reserves one unit without a value. Reserved data at the end of the output does not increase the file size.
+- A name before the directive becomes a label with the size of the data unit.
+
+```asm
+msg db 'Hi', 10         ; 3 bytes
+arr dq 4 dup(7)         ; 32 bytes
+buf rb 16               ; 16 bytes without a value
+```
+
+### Symbols
+
+| Form | Action | Section |
+|---|---|---|
+| `name:` | label equal to the current address; defined only once | [G 2, 3] |
+| `.name:` | label in the namespace of the last regular label | [G 2] |
+| `name = expression` | numeric variable; may be redefined | [G 3] |
+| `define name text` | symbolic value: text is substituted, not a number | [G 10] |
+| `$` | current address | [G 13] |
+
+```asm
+msg db 'Hi', 10
+msg_len = $ - msg       ; 3
+```
+
+`$ - msg` counts all bytes from `msg` up to this line, so it must come immediately after the data.
+
+### Structures [G 9]
+
+`struc Name` … `end struc` defines a labeled macroinstruction. It outputs nothing by itself; the data appears when it is used as `label Name`. Inside it, names starting with a dot belong to that label, and `label .` defines the label itself.
+
+```asm
+struc Point
+    label .
+    .x dq ?
+    .y dq ?
+end struc
+
+p Point                 ; defines p, p.x and p.y
+```
+
+Without `label .` the name `p` would stay undefined: only `p.x` and `p.y` would exist.
+
+### Including files [G 14]
+
+`include 'file'` reads and processes another file, then continues with the current one. The file is searched for in the directory of the current file, then in the directory where assembly was started, then in the `;`-separated list of paths in the `INCLUDE` variable.
+
+### Comments
+
+`;` starts a comment that runs to the end of the line [G 1].
+
+## 9. Summary
+
+| Group | Instructions | Count |
+|---|---|---|
+| Data movement and stack | `mov movzx push pop` | 4 |
+| Arithmetic | `add sub imul idiv inc dec` | 6 |
+| Logic and shifts | `and or xor shl shr` | 5 |
+| Comparison | `cmp test` | 2 |
+| Jumps | `jmp je jne jl jle jg jge jz jnz` | 9 |
+| Calls | `call ret syscall` | 3 |
+| **Total** | | **29** |
+
+All 29 are defined in `include/x86-2.inc`.
+
+
+# Transpilation
+
+## 0. Status and conventions
+
+- **MUST**, **MUST NOT** and **MAY** state requirements on source programs.
+- Sections 1–15 define the language. A change to the output described there is a change to this standard.
+- Section 16 lists known deviations: forms that look valid but give wrong or unusable output. They are **not** guaranteed behavior, and programs MUST NOT rely on them. The text refers to them as **[D1]**, **[D2]** and so on.
+- The transpiler does not validate programs. A line it does not recognize is passed on to fasm2, so most mistakes surface as assembler errors.
+
+Each example shows plang source followed by its output. Unless an example contains its own function, its statements stand inside this one:
+
+```rust
+fn f(a: i64, b: i64) {      // a is held in rbx, b in rbp
+    ...
+}
+```
+
+## 1. Compilation model
+
+```
+plang input.p        →  input.asm    (next to the source)
+fasmg input.asm      →  executable
+```
+
+The transpiler takes exactly one argument, a file with the `.p` extension. fasm2 needs `fasm2.inc` to be included first (see `standard.draft.md`, Reduced fasm2, section 2).
+
+The output always has this order:
+
+| Part | Content |
+|---|---|
+| 1 | `include` lines from `use` of files that are not `.p` |
+| 2 | `format ELF64 executable 3` |
+| 3 | `struc` blocks, one per struct |
+| 4 | `segment readable writeable` with everything written outside functions |
+| 5 | `segment readable executable` with all functions |
+
+Segments without content are omitted. Functions appear in source order, followed by the methods from `impl` blocks.
+
+Source is processed **line by line**. Functions and data labels MAY be used before they are defined. Structs MUST be defined, or brought in with `use`, before the first line that names them as a type.
+
+## 2. Lexical rules
+
+| Element | Rule |
+|---|---|
+| Statement | exactly one per line; it cannot continue on the next line |
+| Comment | `//` to the end of the line; becomes `;`. `//` inside quotes is text. Comments on control flow lines are dropped. A comment MUST NOT follow a compound assignment, `++`, `--` or `panic` on the same line [D23] |
+| Semicolon | optional at the end of a line, removed |
+| Indentation | not significant |
+| Identifier | ASCII letters, digits and `_`; case-sensitive |
+| Opening `{` | MUST end the line that starts the block |
+| Closing `}` | MUST stand on its own line, except `} else {` and `} else if … {` |
+| Number | any fasm2 form: `10`, `-4`, `0xFF`, `0FFh`, `101b`, `1_000` |
+| Character | `'A'`, passed to fasm2 as a number. It MUST NOT be the name of an argument or local [D24] |
+| String | `"text"` or `'text'` |
+
+### Escape sequences
+
+Processed in `str` values and in `&"…"` values of struct literals, but not in `panic` or in `new` [D20]:
+
+| Escape | Bytes |
+|---|---|
+| `\n` | 10 |
+| `\t` | 9 |
+| `\r` | 13 |
+| `\0` | 0 |
+| `\\` | `\` |
+
+A string MUST NOT contain a single quote [D1].
+
+### Reserved words
+
+These names MUST NOT be used for variables, functions, fields or labels:
+
+- **Registers:** `ret0 ret1 r0 r1 l0 l1 l2 l3`
+- **Types:** `str i8 u8 i16 u16 i32 u32 i64 u64`
+- **Keywords:** `use define fn let struct impl return if else loop for in match break continue panic os self Self`
+- **fasm2:** register names, instructions, directives, size names. For example, a function called `add` does not assemble
+
+Names starting with `__` are reserved for the transpiler (section 15).
+
+## 3. Registers
+
+| Plang | x86-64 | Role |
+|---|---|---|
+| `ret0` | `rax` | first return value, system call number |
+| `ret1` | `rdx` | second return value, 3rd argument |
+| `r0` | `rdi` | 1st argument |
+| `r1` | `rsi` | 2nd argument |
+| `l3` | `r10` | 4th argument, 3rd local |
+| `l1` | `r8` | 5th argument, 1st local |
+| `l2` | `r9` | 6th argument, 2nd local |
+| `l0` | `r11` | 4th local, temporary in conditions |
+
+Plang names are replaced wherever they occur as whole words, including inside inline assembly. Native register names MAY also be used in inline assembly.
+
+### Allocation
+
+| Purpose | Registers, in order |
+|---|---|
+| Passing arguments to functions and system calls | `rdi rsi rdx r10 r8 r9` |
+| Holding named arguments inside a function | `rbx rbp r12 r13 r14 r15` |
+| Named locals | `r8 r9 r10 r11` |
+
+### What survives a call
+
+| Register | Function call | System call |
+|---|---|---|
+| `rbx rbp r12–r15` (named arguments) | kept | kept |
+| `r8 r9 r10` (locals 1–3) | **not kept** if the callee uses them, or if they carry arguments | kept, unless they carry arguments |
+| `r11` (local 4) | **not kept** | **not kept** |
+| `rax rcx rdx rdi rsi` | not kept | `rdi rsi rdx` keep the passed arguments; `rax` and `rcx` change |
+
+A program that needs a local after a call MUST save it itself, for example with `push` and `pop`.
+
+## 4. Types
+
+| Type | Bytes | Data directive |
+|---|---|---|
+| `i8` `u8` | 1 | `db` |
+| `i16` `u16` | 2 | `dw` |
+| `i32` `u32` | 4 | `dd` |
+| `i64` `u64` | 8 | `dq` |
+| `str` | text | `db` |
+| `&str` | 8 | `dq` (struct fields); address in a register (arguments) |
+| `&Name` | 8 | address of a struct; argument types only |
+| `[T; N]` | N × size of T | directive of T; T is an integer type, N ≥ 1 |
+
+Types determine the size of **data in memory**. Every value in a register is 64 bits wide, whatever its declared type: `let c: u8 = 1` as a local occupies all of `r8`. Signedness has no effect; comparisons and division are always signed.
+
+## 5. Top level
+
+### 5.1 `use`
+
+| Form | Result |
+|---|---|
+| `use "file.p"` | the file is transpiled and merged at this point |
+| `use 'file.inc'` | `include '…'` with the absolute path |
+
+- Quotes MAY be single or double.
+- The file is searched for in the directory of the current file, then in each parent directory. Structs used by `impl` methods are only pre-scanned when the path is relative to the current file, so that form is preferred.
+- A `.p` file is merged at most once, however many files use it.
+- A missing `.p` file causes a warning and is skipped. Any other missing file is emitted as written.
+- All names share one namespace.
+
+### 5.2 `define`
+
+```rust
+define SIZE 16
+```
+```asm
+define SIZE 16
+```
+
+A symbolic constant, usable in expressions and conditions and as the length of an array **in a struct field**. For the last use, the value MUST be a decimal number with no comment on the line. It cannot be used as the length of an array in `let` [D2].
+
+### 5.3 Global `let`
+
+```rust
+let msg: str = "Hi\n"
+let count: i64 = 5
+let small: u16 = 2
+let total = 7
+let ptr: i64 = msg
+```
+```asm
+msg db 'Hi', 10
+__msg_len = $ - msg
+db 0
+count dq 5
+small dw 2
+total dq 7
+ptr dq msg
+```
+
+- Without a type, the value is `u64`.
+- The value is a constant that fasm2 can compute. A label name gives its address.
+- After every `db` line the transpiler adds `__name_len`, the length in bytes, and a zero byte. This applies to `str`, `i8` and `u8` values and initialized byte arrays.
+- `__name_len` MAY be used directly, for example `os.write(1, msg, __msg_len)`. It is the only reliable way to get the length of a global string at compile time.
+- A value MUST be given, except for arrays and structs.
+
+### 5.4 Global arrays
+
+```rust
+let buf: [u8; 64]
+let table: [i64; 4] = [0; 4]
+let ones: [i32; 4] = [1; 4]
+```
+```asm
+buf rb 64
+table dq 4 dup(0)
+ones dd 4 dup(1)
+```
+
+The length comes from the type. The only initializer is `[value; count]`.
+
+### 5.5 Data lines without `let`
+
+```rust
+greeting str 'Hello'
+limit u32 100
+flags = 5
+```
+```asm
+greeting db 'Hello'
+__greeting_len = $ - greeting
+db 0
+limit dd 100
+flags = 5
+```
+
+The form is `name type value`. Any other line outside a function is placed in the data segment unchanged, so fasm2 data directives and constants MAY be written directly.
+
+### 5.6 Removed lines
+
+Lines starting with `format`, `segment`, `section`, `entry` or `global` are dropped everywhere, because the transpiler emits these directives itself.
+
+## 6. Functions
+
+### 6.1 Definition
+
+```rust
+fn sum(x: i64, y: i64) {
+    ret0 = x
+    ret0 += y
+}
+```
+```asm
+sum:
+    push rbx
+    push rbp
+    mov rbx, rdi
+    mov rbp, rsi
+    mov rax, rbx
+    add rax, rbp
+.sum_epilogue:
+    pop rbp
+    pop rbx
+    ret
+```
+
+- At most 6 arguments. Further ones are ignored.
+- Argument types are optional. Only `&Name` changes the output (section 12.4).
+- A return type (`fn sum(x: i64) -> i64 {`) is accepted and ignored.
+- One callee-saved register is pushed per argument.
+- Named arguments MUST NOT be the target of `=` [D3]. Compound assignment and `++`/`--` are allowed.
+
+### 6.2 Without arguments
+
+```rust
+fn one() {
+    ret0 = 1
+}
+```
+```asm
+one:
+    mov rax, 1
+    ret
+```
+
+The final `ret` is added if it is missing.
+
+### 6.3 `main`
+
+```rust
+fn main() {
+    os.exit(0)
+}
+```
+```asm
+entry _start
+_start:
+    mov rax, 60
+    mov rdi, 0
+    syscall
+```
+
+`main` is the entry point. It takes no arguments, gets no epilogue, and MUST end with `os.exit`. It MUST NOT use `return`, because there is no caller to return to.
+
+### 6.4 `return`
+
+```rust
+return a, b
+```
+```asm
+        mov rax, rbx
+        mov rdx, rbp
+    jmp .f_epilogue
+```
+
+| Form | Result |
+|---|---|
+| `return` | leaves the function; `ret0` and `ret1` keep their values |
+| `return x` | `x` in `ret0` |
+| `return x, y` | `x` in `ret0`, `y` in `ret1`, assigned in that order |
+
+In a function without arguments, `ret` is emitted instead of the jump. Returned values MUST be single operands [D4]. The second value MUST NOT be `ret0` [D21].
+
+## 7. Local `let`
+
+### 7.1 Values
+
+```rust
+let c: i64 = a
+let d = c + 1
+```
+```asm
+    mov r8, rbx
+    mov r9, r8
+    add r9, 1
+```
+
+- The value is a single operand, a memory operand `[address]` or an expression (section 9).
+- A register is taken from `r8 r9 r10 r11` and stays occupied until the end of the function. Blocks do not form scopes.
+- At most **4** locals per function. This includes `for` counters, strings, arrays and method results. The fifth `let` produces no code [D5].
+- A name MUST be declared only once per function; a second declaration does not replace the first.
+
+### 7.2 Strings and arrays
+
+```rust
+let s: str = "ab"
+let buf: [u8; 8]
+```
+```asm
+s db 'ab'
+__s_len = $ - s
+db 0
+buf rb 8
+```
+```asm
+    mov r8, s
+    mov r9, buf
+```
+
+The data is placed in the data segment and exists once, not once per call. The local holds its address. Names of local strings and arrays MUST be unique in the whole program.
+
+### 7.3 Length of a string
+
+For a function argument, bytes are counted up to the zero byte at run time:
+
+```rust
+fn length(s: &str) {
+    let n = s.len()
+    ret0 = n
+}
+```
+```asm
+length:
+    push rbx
+    mov rbx, rdi
+    xor r8, r8
+.strlen_start_3:
+    cmp byte [rbx + r8], 0
+    je .strlen_done_3
+    inc r8
+    jmp .strlen_start_3
+.strlen_done_3:
+    mov rax, r8
+.length_epilogue:
+    pop rbx
+    ret
+```
+
+`.len()` is recognized only as the whole value of a `let` or of a field in a struct literal. For data labels in `let`, see [D6]; use `__name_len` instead.
+
+## 8. Assignment
+
+### 8.1 Targets
+
+| Target | Example |
+|---|---|
+| Plang register | `ret0 = 1` |
+| Local variable | `c = 1` |
+| Memory | `[a] = 1`, `[a + 8] = b`, `byte [a] = 1` |
+| Struct field | `x = 1`, `p.x = 1`, `self.x = 1` |
+
+A named argument or a native register such as `rcx` MUST NOT be a target; use `mov a, 1` or `mov rcx, 1` [D3].
+
+### 8.2 Registers
+
+```rust
+ret0 = b
+ret1 = [a + 8]
+r0 = &msg
+```
+```asm
+    mov rax, rbp
+    mov rdx, [rbx + 8]
+    mov rdi, msg
+```
+
+`&name` is the address of a data label. A label name without `&` means the same. Assigning a register to itself produces no code.
+
+### 8.3 Memory
+
+```rust
+[a] = b
+[a] = 5
+byte [a] = 1
+[a + 8] = [b]
+byte [a] = byte [b]
+```
+```asm
+    mov [rbx], rbp
+    mov qword [rbx], 5
+    mov byte [rbx], 1
+    mov rax, [rbp]
+    mov [rbx + 8], rax
+    movzx rax, byte [rbp]
+    mov byte [rbx], al
+```
+
+- Sizes: `byte`, `word`, `dword`, `qword`. Without a size, a decimal number is stored as `qword`. For any other constant (`0xFF`, `'A'`, a `define` name) the size MUST be written.
+- Memory-to-memory copies go through `rax` and destroy `ret0`. They MUST be 8 bytes, or 1 byte with `byte` on both sides.
+- Reading a single byte into a register is done with inline assembly: `movzx rax, byte [a]`.
+
+### 8.4 Compound assignment
+
+```rust
+ret0 += a
+ret0 -= 1
+ret0 *= b
+ret0 &= 255
+ret0 |= 1
+ret0 ^= 2
+[a] += 1
+```
+```asm
+    add rax, rbx
+    sub rax, 1
+    imul rax, rbp
+    and rax, 255
+    or rax, 1
+    xor rax, 2
+    add qword [rbx], 1
+```
+
+The right side MUST be a single operand. `*=` requires a register target. There is no `/=`, `%=`, `<<=` or `>>=`.
+
+### 8.5 Increment and decrement
+
+```rust
+b++
+ret0--
+```
+```asm
+    inc rbp
+    dec rax
+```
+
+These are statements, not expressions. For memory and struct fields use `+= 1` and `-= 1` [D7].
+
+## 9. Expressions
+
+An expression has **one** operator and two operands. It is allowed in a local `let` and in an assignment to a plang register or a local.
+
+```rust
+ret0 = a + b
+ret0 = a - b
+ret0 = a * b
+ret0 = a & b
+ret0 = a | b
+ret0 = a ^ b
+ret0 = a << 2
+ret0 = a >> 2
+```
+```asm
+    mov rax, rbx
+    add rax, rbp
+    mov rax, rbx
+    sub rax, rbp
+    mov rax, rbx
+    imul rax, rbp
+    mov rax, rbx
+    and rax, rbp
+    mov rax, rbx
+    or rax, rbp
+    mov rax, rbx
+    xor rax, rbp
+    mov rax, rbx
+    shl rax, 2
+    mov rax, rbx
+    shr rax, 2
+```
+
+- `>>` is a logical shift. The shift count MUST be a constant or `cl`.
+- If the target is the left operand, the `mov` is omitted: `ret0 = ret0 + 1` gives `add rax, 1`.
+- The target MUST NOT be the right operand [D8].
+- Two operators are possible only when fasm2 can compute the rest as a constant: `ret0 = 2 + 3 * 4`.
+- Operators inside `[]` belong to the address: `ret0 = [a + 8]` is a memory read, not an addition.
+
+### Division and remainder
+
+```rust
+let q = a / b
+let r = a % b
+```
+```asm
+    mov rax, rbx
+    xor rdx, rdx
+    mov rcx, rbp
+    idiv rcx
+    mov r8, rax
+    mov rax, rbx
+    xor rdx, rdx
+    mov rcx, rbp
+    idiv rcx
+    mov r9, rdx
+```
+
+Both destroy `rax`, `rcx` and `rdx`. The left operand MUST NOT be negative [D9]. The right operand MUST NOT be `ret0` or `ret1`, because these registers are overwritten before it is read.
+
+## 10. Control flow
+
+Labels are local to the function and numbered through the file.
+
+### 10.1 Conditions
+
+| Form | Output |
+|---|---|
+| `x == y`, `!=`, `<`, `>`, `<=`, `>=` | `cmp x, y` and a conditional jump |
+| `x + n < y`, `x - n < y` | the left side is computed in `r11`, then compared |
+| `x` | `test x, x`; true if not zero |
+| `c1 \|\| c2` | true if either holds; the second is skipped if the first is true |
+| `c1 && c2` | true if both hold; only in `if`, not in `else if` [D10] |
+
+- Comparisons are signed.
+- One `||` or one `&&` per condition [D10].
+- The left operand MUST be a register: a plang register, local or named argument. The right operand is a register, a constant or a memory operand.
+- Arithmetic is allowed on the left side only, with one `+` or `-`. It destroys `r11`, the fourth local.
+- Parentheses and `!` are not supported.
+
+### 10.2 `if`
+
+```rust
+if a > 1 {
+    ret0 = 1
+}
+```
+```asm
+    cmp rbx, 1
+    jle .__else_1
+        mov rax, 1
+.__else_1:
+.__if_end_2:
+```
+
+The condition is inverted and jumps over the block.
+
+```rust
+if a == 1 {
+    ret0 = 1
+} else if a == 6 || b == 9 {
+    ret0 = 2
+} else {
+    ret0 = 3
+}
+```
+```asm
+    cmp rbx, 1
+    jne .__else_1
+        mov rax, 1
+    jmp .__if_end_2
+.__else_1:
+    cmp rbx, 6
+    je .__or_body_4
+    cmp rbp, 9
+    jne .__else_3
+.__or_body_4:
+        mov rax, 2
+    jmp .__if_end_2
+.__else_3:
+        mov rax, 3
+.__if_end_2:
+```
+
+```rust
+if a > 1 && b < 5 {
+    ret0 = 1
+}
+```
+```asm
+    cmp rbx, 1
+    jle .__else_1
+    cmp rbp, 5
+    jge .__else_1
+        mov rax, 1
+.__else_1:
+.__if_end_2:
+```
+
+```rust
+if a - b >= 3 {
+    ret0 = 1
+}
+```
+```asm
+    mov r11, rbx
+    sub r11, rbp
+    cmp r11, 3
+    jl .__else_1
+        mov rax, 1
+.__else_1:
+.__if_end_2:
+```
+
+```rust
+if a {
+    ret0 = 1
+}
+```
+```asm
+    test rbx, rbx
+    jz .__else_1
+        mov rax, 1
+.__else_1:
+.__if_end_2:
+```
+
+### 10.3 `loop`
+
+```rust
+loop {
+    ret0++
+    if ret0 == 9 {
+        break
+    }
+}
+```
+```asm
+.__loop_1:
+        inc rax
+        cmp rax, 9
+        jne .__else_3
+            jmp .__loop_end_2
+.__else_3:
+.__if_end_4:
+    jmp .__loop_1
+.__loop_end_2:
+```
+
+### 10.4 `for`
+
+```rust
+for i in 0..a {
+    ret0 += i
+}
+```
+```asm
+    mov r8, 0
+.__for_1:
+    cmp r8, rbx
+    jge .__for_end_2
+        add rax, r8
+    inc r8
+    jmp .__for_1
+.__for_end_2:
+```
+
+- `x..y` excludes `y`; `x..=y` includes it (`jg` instead of `jge`). The step is always 1.
+- Bounds are single operands. The end is compared again on every iteration.
+- The counter takes a local register for the rest of the function. If none is free, `rcx` is used and the counter has no name.
+
+### 10.5 `break` and `continue`
+
+Both act on the nearest `loop` or `for`; there are no loop labels.
+
+| Statement | In `loop` | In `for` |
+|---|---|---|
+| `break` | `jmp` to the end label | `jmp` to the end label |
+| `continue` | `jmp` to the start label | `inc` of the counter, then `jmp` to the start label |
+
+### 10.6 `match`
+
+```rust
+match a {
+    1 => {
+        ret0 = 10
+    }
+    2 => g()
+    _ => {
+        ret0 = 30
+    }
+}
+```
+```asm
+        cmp rbx, 1
+        jne .__match_arm_1_2
+            mov rax, 10
+        jmp .__match_end_1
+.__match_arm_1_2:
+        cmp rbx, 2
+        jne .__match_arm_1_3
+            call g
+        jmp .__match_end_1
+.__match_arm_1_3:
+            mov rax, 30
+        jmp .__match_end_1
+.__match_arm_1_4:
+.__match_end_1:
+```
+
+- Arms are tested in order. `_` matches everything and MUST be last. Without it, an unmatched value does nothing.
+- A pattern is one constant, `define` name or register. Ranges and alternatives are not supported.
+- **Block arm:** `pattern => {`, statements, then `}` on its own line without a comma. The block MUST NOT contain `if`, `loop`, `for` or `match` [D11].
+- **Single-line arm:** only a call without arguments, `g()`, or one inline assembly instruction, `mov rax, 1`. A trailing comma is allowed. Everything else needs a block arm [D11].
+
+## 11. Calls
+
+### 11.1 Functions
+
+```rust
+g(b, a)
+```
+```asm
+    mov rdi, rbp
+    mov rsi, rbx
+    call g
+```
+
+- A call is a complete statement. Its results are in `ret0` and `ret1` afterwards. It cannot be used as a value [D12].
+- An argument is one operand: a constant, name, `&label` or memory operand. Constant expressions such as `1 + 2` are allowed.
+- An argument MUST NOT be a string literal; declare the string with `let` and pass its name.
+- Argument moves are reordered so that a register is read before it is overwritten. Two arguments that need each other's registers, as in `g(r1, r0)`, cannot be reordered [D21].
+
+### 11.2 System calls
+
+```rust
+os.write(1, msg, 3)
+```
+```asm
+    mov rax, 1
+    mov rdi, 1
+    mov rsi, msg
+    mov rdx, 3
+    syscall
+```
+
+At most 6 arguments. The result is in `ret0`; values from −4095 to −1 are errors. `rcx` and `r11` are destroyed. `ret0` MUST NOT be an argument [D13].
+
+| Group | Calls and numbers |
+|---|---|
+| Files | `read` 0, `write` 1, `open` 2, `close` 3, `stat` 4, `fstat` 5, `lstat` 6, `poll` 7, `lseek` 8, `ioctl` 16, `access` 21, `pipe` 22, `dup` 32, `dup2` 33, `fcntl` 72, `openat` 257 |
+| Memory | `mmap` 9, `mprotect` 10, `munmap` 11, `brk` 12 |
+| Directories, permissions | `getcwd` 79, `chdir` 80, `mkdir` 83, `rmdir` 84, `unlink` 87, `chmod` 90, `chown` 92 |
+| Processes | `getpid` 39, `clone` 56, `fork` 57, `execve` 59, `exit` 60, `wait4` 61, `kill` 62, `getuid` 102, `getgid` 104, `gettid` 186 |
+| Network | `socket` 41, `connect` 42, `accept` 43, `bind` 49, `listen` 50 |
+
+Any other call is made by loading the registers and writing `syscall`:
+
+```rust
+ret0 = 35
+r0 = a
+r1 = 0
+syscall
+```
+```asm
+    mov rax, 35
+    mov rdi, rbx
+    mov rsi, 0
+    syscall
+```
+
+### 11.3 `panic`
+
+```rust
+panic("boom")
+```
+```asm
+__panic_str_0 db 'boom', 10
+```
+```asm
+    mov rax, 1
+    mov rdi, 2
+    mov rsi, __panic_str_0
+    mov rdx, 5
+    syscall
+    mov rax, 60
+    mov rdi, 1
+    syscall
+```
+
+Writes the text and a newline to stderr and exits with code 1. The argument MUST be a string literal. Escape sequences are not processed. With any other argument, the line is an ordinary call of a user function named `panic`.
+
+## 12. Structs
+
+### 12.1 Definition
+
+```rust
+struct Point {
+    x: i64
+    y: i64,
+    tag: u8
+    data: [u8; 16]
+}
+```
+```asm
+struc Point
+    label .
+    .x dq ?
+    .y dq ?
+    .tag db ?
+    .data db 16 dup ?
+end struc
+```
+
+- One field per line; the comma is optional.
+- Fields are laid out in order **without alignment padding**. Offsets here are 0, 8, 16 and 17.
+- Field types: integers, `&str` and arrays. A field of any other type, such as another struct, is silently dropped.
+
+### 12.2 Instances
+
+```rust
+let p: Point
+```
+```asm
+p Point
+```
+
+An instance always lives in the data segment and exists once, even when declared inside a function. It takes no local register. Its name MUST be unique in the whole program.
+
+### 12.3 Struct literals
+
+```rust
+let p: Point {
+    x: a
+    y: 2
+}
+```
+```asm
+p Point
+```
+```asm
+    mov qword [p.x], rbx
+    mov qword [p.y], 2
+```
+
+This is the form inside a function. Fields that are not listed keep their previous contents. Each value is written as 8 bytes, so only 8-byte fields are allowed here [D14].
+
+| Field value | Meaning |
+|---|---|
+| `5`, `name` | constant, local, argument or label address |
+| `&label` | address of a label |
+| `&"text"` | address of a new string `__anon_str_N` |
+| `label.len()` | `__label_len` |
+
+Outside functions, a literal produces field data instead of an instance. It is usable only for direct access such as `[p.x]` [D15].
+
+### 12.4 Access
+
+**By name**, for an instance in the same program:
+
+```rust
+ret0 = [p.x]
+[p.x] = 1
+byte [p.tag] = 1
+[p.x] += 1
+```
+```asm
+    mov rax, [p.x]
+    mov qword [p.x], 1
+    mov byte [p.tag], 1
+    add qword [p.x], 1
+```
+
+For fields that are not 8 bytes wide, the size MUST be written when storing a constant.
+
+**Through a pointer argument** of type `&Name`:
+
+```rust
+fn move_to(p: &Point, v: i64) {
+    p.x = v
+    ret0 = p.y
+    p.y += 1
+    p.data[v] = 7
+    ret1 = y
+}
+```
+```asm
+move_to:
+    push rbx
+    push rbp
+    mov rbx, rdi
+    mov rbp, rsi
+    mov [rbx], rbp
+    mov rax, [rbx + 8]
+    add qword [rbx + 8], 1
+    mov byte [rbx + 17 + rbp], 7
+    mov rdx, [rbx + 8]
+.move_to_epilogue:
+    pop rbp
+    pop rbx
+    ret
+```
+
+- `p.field` and the bare name `field` are equivalent. Locals and arguments MUST NOT have the name of a field used in the same function [D22]. The only exception is a method argument combined with `self.field`.
+- `field[index]` becomes `byte [reg + offset + index]` for byte arrays and `[reg + offset + index*size]` for wider ones. The index is one register or constant.
+- Only 8-byte fields and elements can be read and written reliably. Elements of byte arrays can be written, and copied to other bytes, but not read into a register. Other sizes: [D14].
+- A field used in a condition MUST first be loaded into a register [D16].
+- Two `&Name` arguments of one function MUST NOT have field names in common [D17].
+
+An instance is passed as `move_to(p, 1)` or `move_to(&p, 1)`; the output is the same.
+
+## 13. Methods
+
+### 13.1 `impl`
+
+```rust
+struct Counter {
+    value: i64
+}
+impl Counter {
+    fn add(n: i64) {
+        self.value += n
+        return self.value
+    }
+}
+let c: Counter
+fn main() {
+    c.add(3)
+    let v = c.add(4)
+    os.exit(v)
+}
+```
+```asm
+entry _start
+_start:
+    mov rdi, c
+    mov rsi, 3
+    call Counter_add
+    mov rdi, c
+    mov rsi, 4
+    call Counter_add
+    mov r8, rax
+    mov rax, 60
+    mov rdi, r8
+    syscall
+Counter_add:
+    push rbx
+    push rbp
+    mov rbx, rdi
+    mov rbp, rsi
+    add [rbx], rbp
+        mov rax, [rbx]
+    jmp .Counter_add_epilogue
+.Counter_add_epilogue:
+    pop rbp
+    pop rbx
+    ret
+```
+
+- A method `m` of `Name` becomes the function `Name_m`. The object is its first argument, so a method has at most 5 of its own.
+- `self` is implicit and MUST NOT appear in the argument list [D18].
+- `self.field` follows the rules of section 12.4.
+- A struct MAY have several `impl` blocks. An `impl` block MUST contain only methods.
+
+### 13.2 Method calls
+
+| Form | Allowed |
+|---|---|
+| `object.method(args)` as a statement | yes |
+| `let v = object.method(args)`, `let v: T = object.method(args)` | yes, inside functions |
+| `method(args)` inside the same `impl`, as a statement | yes, calls the method on the same object |
+| `self.method(args)`, `argument.method(args)` | no [D19] |
+| `x = object.method(args)`, or use in an expression | no [D12] |
+
+`object` MUST be an instance declared earlier in the same file with `let object: Name`.
+
+### 13.3 Constructor `new`
+
+```rust
+struct Size {
+    w: i64
+    h: i64
+}
+impl Size {
+    fn new() {
+        Self {
+            w: 10
+            h: 20
+        }
+    }
+}
+let s = Size.new()
+```
+```asm
+s.w dq 10
+s.h dq 20
+```
+
+`new` is a template of constant field values, not a function; no code is generated for it. It takes no arguments. Its body is one literal, `Self { … }` or `Name { … }`, on one or several lines. Allowed values are constants, label names, `&"text"` [D20] and `[value; count]`.
+
+The result currently has no label of its own, so it supports only direct access `[s.w]`, not methods or passing by address [D15].
+
+## 14. Inline assembly
+
+Any line inside a function that matches none of the forms above is emitted as it is. This makes the whole of fasm2 available without special syntax:
+
+```rust
+push r8
+movzx rax, byte [a]
+lea rcx, [b + 16]
+cmp rax, rcx
+jb .below
+xor eax, eax
+.below:
+pop r8
+```
+```asm
+    push r8
+    movzx rax, byte [rbx]
+    lea rcx, [rbp + 16]
+    cmp rax, rcx
+    jb .below
+    xor eax, eax
+.below:
+    pop r8
+```
+
+- Argument names, local names, plang registers and fields of `&Name` arguments are replaced in these lines too.
+- `push` and `pop` MUST be balanced before the function ends.
+- Labels inside a function MUST start with a dot. A label without one starts a new scope, and the generated local labels, such as `.f_epilogue`, are no longer found.
+- fasm2 block directives (`if … end if`, `match`, `repeat`) are not supported inside `.p` functions, as some of them collide with plang keywords. Put such code in an `.inc` file and `use` it.
+
+## 15. Generated names
+
+| Name | Origin |
+|---|---|
+| `_start` | `main` |
+| `Name_method` | method of an `impl` block |
+| `__name_len` | length of the byte data `name` |
+| `__anon_str_N` | `&"text"` in a struct literal |
+| `__panic_str_N` | text of `panic` |
+| `.name_epilogue` | exit point of the function `name` |
+| `.__loop_N`, `.__loop_end_N` | `loop` |
+| `.__for_N`, `.__for_end_N` | `for` |
+| `.__else_N`, `.__if_end_N`, `.__or_body_N` | `if` |
+| `.__match_arm_M_N`, `.__match_end_M` | `match` |
+| `.strlen_start_N`, `.strlen_done_N` | `.len()` of an argument |
+
+## 16. Known deviations
+
+Each entry was reproduced with the current transpiler. D14 and D15 are in both tables because they show up in both ways. When one is fixed, the entry is removed and the affected section is updated.
+
+### Wrong result without an error
+
+These are the most dangerous: the program can assemble and run.
+
+| ID | Source | What happens | Use instead |
+|---|---|---|---|
+| D3 | `arg = value`, `rcx = value` | emitted as it is; fasm2 then treats `rbx` or `rcx` as a new name for the value in the **whole program**. Some cases fail to assemble, others do not | `mov arg, value` |
+| D6 | `let n = s.len()` for a data label | the length also counts everything placed after the string, at least the zero byte | `__s_len` |
+| D8 | `c = a - c` | the right operand is overwritten first; gives 0 | `ret0 = a - c`, then `c = ret0` |
+| D9 | `a / b`, `a % b` with negative `a` | `rdx` is cleared instead of sign-extended | inline `cqo` and `idiv` |
+| D13 | `os.exit(ret0)` | `rax` is overwritten by the call number first | `r0 = ret0`, `ret0 = 60`, `syscall` |
+| D14 | access to fields and elements narrower than 8 bytes, `field = 1`, `ret0 = field` | 8 bytes are written, destroying the following data, or read, including it | `byte [p.field] = 1` on a named instance; `movzx` with an explicit address |
+| D15 | `u8` fields in a global literal or `new()` | a zero byte is inserted after the field, so later offsets are wrong | set fields inside a function |
+| D18 | `fn m(self, n: i64)` in `impl` | `self` is counted twice and all arguments shift by one | `fn m(n: i64)` |
+| D20 | `&"text"` in `new()` | escapes are not processed, and a type name in the text, such as `str`, is replaced by its directive | a global `let` string and `&name` |
+| D21 | `g(r1, r0)`, `return ret1, ret0` | the first move overwrites the source of the second | copy one value to a local first |
+| D22 | a local with the name of a field, then `self.x`, `p.x` or `[p.x]`; an argument with the name of a field, then `p.x` or `[p.x]` | the field name is replaced by the register of the local or argument. Some cases fail to assemble, others do not | different names |
+| D24 | `'b'` in a function that has an argument or local `b` | names are replaced inside quotes as well, giving `'rbp'` | the character code, or another name |
+
+### Rejected by the assembler
+
+| ID | Source | What happens | Use instead |
+|---|---|---|---|
+| D1 | `"it's"` | the quote ends the fasm2 string | `39` in a raw `db` line |
+| D2 | `let b: [u8; SIZE]` | without a value the declaration disappears; with one, invalid code | a literal length |
+| D4 | `return a + b`, `ret0 += b + 1` | the expression is passed on as one operand | compute into `ret0` first |
+| D5 | fifth local in a function | only a `; TODO` comment is emitted (nothing for a method result), and the name is undefined | at most 4 locals |
+| D7 | `field++`, `[a]++` | no operand size | `field += 1` |
+| D10 | a second `\|\|` or `&&`; `&&` in `else if` | passed on inside `cmp` | nested `if` |
+| D11 | nested blocks in a `match` arm; `x => ret0 = 1`, `x => c++`, `x => g(1)`, `x => return` | the first `}` closes the arm; the statement is not translated | `if` / `else if`; a block arm |
+| D12 | `ret0 = f(x)`, `let v = f(x)` | passed on as an operand of `mov` | `f(x)`, then `ret0` |
+| D14 | reading an element of a byte array, `ret0 = data[i]`, or a narrow field by name, `ret0 = [p.tag]` | operand sizes do not match | `movzx` with an explicit address |
+| D15 | method call on, or address of, a global literal or `new()` result | the object label is undefined | `let p: Name` |
+| D16 | `if self.x > 1` | no operand size, or two memory operands | `ret0 = self.x`, then `if ret0 > 1` |
+| D17 | `q.x` when `p` and `q` share a field name | replaced twice | separate functions |
+| D19 | `self.m()`, `arg.m()` | left as `rbx.m()` | `m()`; `Name_m(arg)` |
+| D23 | `x += 1 // text`, `x++ // text`, `panic("…") // text` | the comment is taken as part of the statement, or the statement is not recognized | the comment on its own line |
+
+### Forms that do not exist
+
+`while`, `else` on its own line, `else if` without a preceding `}`, `!x`, `/=`, `%=`, `<<=`, `>>=`, `pub`, `const`, `mut`, `true`/`false`, nested structs, one-line struct literals in `let`, one-line blocks, `new` with arguments, indexing of anything but struct fields, block scopes, stack variables, floating-point types.
+
+The README currently shows three of these forms as working: explicit `self` [D18], the one-line literal `let c: Counter { value: 0, step: 1 }`, and the registers `r2` and `r3`.
+
+## 17. Grammar
+
+Informal summary. `{ x }` means zero or more, `[ x ]` optional, `NL` the end of a line.
+
+```
+program     = { use | define | global_let | data_line | struct | impl | function }
+
+use         = "use" STRING NL
+define      = "define" NAME TEXT NL
+global_let  = "let" NAME ":" type "=" constant NL
+            | "let" NAME "=" constant NL
+            | "let" NAME ":" array [ "=" "[" constant ";" NUMBER "]" ] NL
+            | "let" NAME [ ":" NAME ] "=" NAME ".new()" NL
+            | instance
+data_line   = NAME type constant NL | FASM_LINE NL
+
+struct      = "struct" NAME "{" NL { NAME ":" type [","] NL } "}" NL
+impl        = "impl" NAME "{" NL { constructor | function } "}" NL
+constructor = "fn" "new" "()" "{" NL literal "}" NL
+literal     = ( "Self" | NAME ) "{" NL { NAME ":" value [","] NL } "}" NL
+
+function    = "fn" NAME "(" [ param { "," param } ] ")" [ "->" type ] "{" NL
+              { statement } "}" NL
+param       = NAME [ ":" type ]
+
+statement   = local_let | assign | incdec | call | syscall | panic | return
+            | if | loop | for | match | "break" NL | "continue" NL | FASM_LINE NL
+local_let   = "let" NAME [ ":" type ] "=" ( expr | method_call | NAME ".len()" ) NL
+            | "let" NAME ":" "str" "=" STRING NL
+            | "let" NAME ":" array [ "=" "[" constant ";" NUMBER "]" ] NL
+            | instance
+instance    = "let" NAME ":" NAME NL
+            | "let" NAME ":" NAME "{" NL { NAME ":" value [","] NL } "}" NL
+assign      = target "=" expr NL
+            | operand ( "+=" | "-=" | "*=" | "&=" | "|=" | "^=" ) operand NL
+incdec      = NAME ( "++" | "--" ) NL
+expr        = operand [ ( "+" | "-" | "*" | "/" | "%" | "&" | "|" | "^" | "<<" | ">>" ) operand ]
+call        = ( NAME | method ) "(" [ operand { "," operand } ] ")" NL
+method_call = method "(" [ operand { "," operand } ] ")"
+method      = NAME "." NAME
+syscall     = "os." NAME "(" [ operand { "," operand } ] ")" NL
+panic       = "panic(" STRING ")" NL
+return      = "return" [ operand [ "," operand ] ] NL
+
+if          = "if" cond "{" NL { statement }
+              { "} else if" cond "{" NL { statement } }
+              [ "} else {" NL { statement } ] "}" NL
+cond        = test [ ( "||" | "&&" ) test ]
+test        = operand [ ( "+" | "-" ) operand ] compare operand | operand
+compare     = "==" | "!=" | "<" | ">" | "<=" | ">="
+loop        = "loop {" NL { statement } "}" NL
+for         = "for" NAME "in" operand ( ".." | "..=" ) operand "{" NL { statement } "}" NL
+match       = "match" operand "{" NL { arm } "}" NL
+arm         = ( operand | "_" ) "=>" ( "{" NL { statement } "}" | NAME "()" | FASM_LINE ) NL
+
+type        = "i8" | "u8" | "i16" | "u16" | "i32" | "u32" | "i64" | "u64"
+            | "str" | "&str" | "&" NAME | array
+array       = "[" type ";" ( NUMBER | NAME ) "]"
+target      = REGISTER | NAME | memory | field
+operand     = REGISTER | NAME | NUMBER | "&" NAME | memory | field
+memory      = [ "byte" | "word" | "dword" | "qword" ] "[" TEXT "]"
+field       = [ ( "self" | NAME ) "." ] NAME [ "[" operand "]" ]
+```
+
+The restrictions in sections 5–14 apply in addition to the grammar.

@@ -4,3 +4,4 @@
 /tools/ide/plang-jetbrains/gradlew
 /tools/ide/plang-jetbrains/gradlew.bat
 /plang/target
+/examples/**/main.out
