@@ -1,0 +1,10 @@
+** Draft! **
+
+This document describes the Plang programming language standard and its sub-libraries: core, collection, and std.
+It also aligns Plang with the fasmg standards in the context of fasm2, on which Plang is based.
+
+Inheritance and Dependencies.
+Plang (https://github.com/glabsdr/plang) is a child branch of the fasm2 master branch (https://github.com/tgrysztar/fasm2) as of December 26, 2026.
+The fasm2 source code serves as the software foundation that implements low-level interaction with the hardware and certain operating system structures. Specifically, Plang inherits the part of fasm2 responsible for compiling programs under Linux on the x86-64 architecture.
+Plang is being developed from the point described in this paragraph and does not intend to maintain mandatory backward compatibility with fasm2, as it is evolving as an independent project.
+
